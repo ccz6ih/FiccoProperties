@@ -135,6 +135,7 @@ export function buildNotice(
   // evidence behind "more than two"; tenant-side it shows exactly which months
   // are being counted, so the claim can be checked rather than taken on trust.
   const late = data.lateHistory ?? [];
+  const lateFeesCharged = late.reduce((s, r) => s + r.feeCents, 0);
   const lateTable =
     late.length > 0
       ? `RECORD OF LATE RENT PAYMENTS (${late.length} month${late.length === 1 ? "" : "s"}):
@@ -200,6 +201,24 @@ The late fee(s) shown above are still owed to the Landlord as a debt under your 
 `
     : `Any late fees on your account are billed separately and are NOT included in — and are NOT required to satisfy — this demand. Under Colorado law (C.R.S. § 38-12-105), late fees cannot be grounds for eviction.
 `
+}${
+  lateTable
+    ? `
+THIS IS NOT THE FIRST TIME (for your information — NOT part of the amount demanded):
+
+${lateTable}
+${lateFeesCharged > 0 ? `  Late fees charged on this tenancy to date: ${money(lateFeesCharged / 100)}.\n` : ""}${
+        demandCount > 0
+          ? `  Written demands for compliance served on you before this one: ${demandCount}${
+              demandDates ? ` (${demandDates})` : ""
+            }.\n`
+          : ""
+      }
+WHERE A PATTERN OF LATE PAYMENT LEADS: Under C.R.S. § 38-12-1303(3)(f), a landlord may end a tenancy where the tenant has been late with more than two rent payments and a written demand was served for each one. That termination is served as a NINETY (90) DAY notice to move out. Unlike this notice, it CANNOT be cured — paying the rent will not stop it, and the tenancy ends whether or not the account is current. Every late month also costs you a late fee under your lease, as the record above shows.
+
+Paying in full on the 1st is what prevents that. If something has changed and you cannot pay on time, call the office BEFORE the rent is due. An arrangement made in advance is always better than a notice.
+`
+    : ""
 }
 TIME TO COMPLY: Within TEN (10) DAYS after this notice is served on you — on or before ${cure} — you must either:
   (1) pay the full past-due amount stated above in certified funds, OR

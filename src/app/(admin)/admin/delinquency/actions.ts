@@ -217,24 +217,43 @@ async function buildDemandForUnit(
 ) {
   const todayIso = now.toISOString().slice(0, 10);
 
-  const [{ data: unit }, { data: occ }, { data: charges }] = await Promise.all([
-    db
-      .from("units")
-      .select("label, properties(name, address_line1, city, postal_code)")
-      .eq("id", unitId)
-      .maybeSingle<UnitInfo>(),
-    db
-      .from("unit_occupancy")
-      .select("tenant_name, occupant_profile_id, rent_cents, profiles:occupant_profile_id(full_name)")
-      .eq("unit_id", unitId)
-      .maybeSingle<OccInfo>(),
-    db
-      .from("charges")
-      .select("amount_cents, due_date, status, description")
-      .eq("unit_id", unitId)
-      .in("status", ["open", "past_due"])
-      .returns<{ amount_cents: number; due_date: string | null; status: string; description: string | null }[]>(),
-  ]);
+  const [{ data: unit }, { data: occ }, { data: charges }, { data: demands }, lateHistory] =
+    await Promise.all([
+      db
+        .from("units")
+        .select("label, properties(name, address_line1, city, postal_code)")
+        .eq("id", unitId)
+        .maybeSingle<UnitInfo>(),
+      db
+        .from("unit_occupancy")
+        .select("tenant_name, occupant_profile_id, rent_cents, profiles:occupant_profile_id(full_name)")
+        .eq("unit_id", unitId)
+        .maybeSingle<OccInfo>(),
+      db
+        .from("charges")
+        .select("amount_cents, due_date, status, description")
+        .eq("unit_id", unitId)
+        .in("status", ["open", "past_due"])
+        .returns<{ amount_cents: number; due_date: string | null; status: string; description: string | null }[]>(),
+      // Demands already served here. A repeat offender should be reading their
+      // own record on the notice, not hearing "you've done this before" as an
+      // assertion they can shrug off.
+      db
+        .from("notices")
+        .select("served_at")
+        .eq("unit_id", unitId)
+        .eq("type", "pay_or_quit")
+        .not("served_at", "is", null)
+        .order("served_at", { ascending: true })
+        .returns<{ served_at: string | null }[]>(),
+      getLateHistory(db, unitId),
+    ]);
+
+  const servedDemands = (demands ?? []).filter((d) => d.served_at);
+  const demandDates = servedDemands
+    .map((d) => (d.served_at ? formatDate(d.served_at) : null))
+    .filter(Boolean)
+    .join("; ");
 
   // RENT ONLY. Colorado (C.R.S. 38-12-105) bars eviction over late fees, so a
   // pay-or-quit must be curable by paying the rent alone — fees stay on the
@@ -277,6 +296,9 @@ async function buildDemandForUnit(
     lateFees: lateFeeCents / 100,
     monthlyRent: (occ?.rent_cents ?? 0) / 100,
     missedDates,
+    lateHistory,
+    demandCount: servedDemands.length,
+    demandDates,
     cureBy: formatDate(cureIso),
     today: formatDate(todayIso),
   });
