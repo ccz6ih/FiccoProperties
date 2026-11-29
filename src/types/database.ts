@@ -1206,6 +1206,7 @@ export type Database = {
       }
       vehicles: {
         Row: {
+          added_by: string | null
           color: string | null
           created_at: string
           id: string
@@ -1213,11 +1214,13 @@ export type Database = {
           model: string | null
           notes: string | null
           plate: string | null
-          profile_id: string
+          profile_id: string | null
           state: string | null
+          unit_id: string | null
           year: number | null
         }
         Insert: {
+          added_by?: string | null
           color?: string | null
           created_at?: string
           id?: string
@@ -1225,11 +1228,13 @@ export type Database = {
           model?: string | null
           notes?: string | null
           plate?: string | null
-          profile_id: string
+          profile_id?: string | null
           state?: string | null
+          unit_id?: string | null
           year?: number | null
         }
         Update: {
+          added_by?: string | null
           color?: string | null
           created_at?: string
           id?: string
@@ -1237,16 +1242,31 @@ export type Database = {
           model?: string | null
           notes?: string | null
           plate?: string | null
-          profile_id?: string
+          profile_id?: string | null
           state?: string | null
+          unit_id?: string | null
           year?: number | null
         }
         Relationships: [
+          {
+            foreignKeyName: "vehicles_added_by_fkey"
+            columns: ["added_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "vehicles_profile_id_fkey"
             columns: ["profile_id"]
             isOneToOne: false
             referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "vehicles_unit_id_fkey"
+            columns: ["unit_id"]
+            isOneToOne: false
+            referencedRelation: "units"
             referencedColumns: ["id"]
           },
         ]

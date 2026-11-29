@@ -31,6 +31,15 @@ export async function createAnnouncement(
     .filter(Boolean);
   const expiresOn = ((form.get("expires_on") as string) || "").trim() || null;
   const emailToo = form.get("email_residents") === "on";
+  // An announcement that asks residents to do something should land them on the
+  // page that does it. Only a known path is accepted, so the form can never be
+  // used to point the button somewhere arbitrary.
+  const CTAS: Record<string, { path: string; label: string }> = {
+    parking: { path: "/portal/parking", label: "Add my vehicles →" },
+    maintenance: { path: "/portal/maintenance", label: "Open maintenance →" },
+    payments: { path: "/portal/payments", label: "Open payments →" },
+  };
+  const cta = CTAS[(form.get("cta") as string)?.trim() ?? ""];
 
   const supabase = await createClient();
   const db = supabase as unknown as SupabaseClient;
@@ -95,7 +104,14 @@ export async function createAnnouncement(
         recipients.set(o.tenant_email.toLowerCase(), firstName(o.tenant_name));
 
     for (const [email, name] of recipients) {
-      const html = communityNoteEmail({ firstName: name, heading: title, body, appUrl: APP_URL });
+      const html = communityNoteEmail({
+        firstName: name,
+        heading: title,
+        body,
+        appUrl: APP_URL,
+        ctaPath: cta?.path,
+        ctaLabel: cta?.label,
+      });
       const res = await sendNotification({ to: email, subject: `📣 ${title}`, html });
       if (res.sent) emailed++;
     }

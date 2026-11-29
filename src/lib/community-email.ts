@@ -24,7 +24,17 @@ export function communityNoteEmail(d: {
   heading: string;
   body: string;
   appUrl: string;
+  /**
+   * Where the button goes. Defaults to the tenancy page, which is right for a
+   * general note — but when the note is asking residents to *do* something,
+   * the button should land on the page that does it, not somewhere they have
+   * to navigate from.
+   */
+  ctaPath?: string;
+  ctaLabel?: string;
 }): string {
+  const ctaPath = d.ctaPath ?? "/portal/tenancy";
+  const ctaLabel = d.ctaLabel ?? "Open your resident portal →";
   return `<div style="background:#f2ece0;margin:0;padding:24px 12px;font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse"><tr><td align="center">
     <table role="presentation" width="560" cellpadding="0" cellspacing="0" style="width:560px;max-width:560px;background:#ffffff;border:1px solid ${LINE};border-radius:16px;overflow:hidden">
@@ -41,7 +51,7 @@ export function communityNoteEmail(d: {
       </td></tr>
 
       <tr><td style="padding:6px 32px 0">
-        <a href="${d.appUrl}/portal/tenancy" style="display:inline-block;background:${PINE};color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:11px 24px;border-radius:8px">Open your resident portal →</a>
+        <a href="${d.appUrl}${ctaPath}" style="display:inline-block;background:${PINE};color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:11px 24px;border-radius:8px">${esc(ctaLabel)}</a>
       </td></tr>
 
       <tr><td style="padding:22px 32px 26px">

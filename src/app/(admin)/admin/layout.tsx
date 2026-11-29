@@ -28,6 +28,7 @@ export default async function AdminLayout({
     { href: "/admin/inspections", label: "Inspections", icon: navIcons.checklist },
     { href: "/admin/vendors", label: "Vendors", icon: navIcons.users },
     { href: "/admin/turns", label: "Make-ready", icon: navIcons.checklist },
+    { href: "/admin/parking", label: "Parking", icon: navIcons.car },
     { href: "/admin/payments", label: "Payments", icon: navIcons.card },
     { href: "/admin/rent-board", label: "Rent board", icon: navIcons.checklist },
     { href: "/admin/delinquency", label: "Delinquency", icon: navIcons.alert },

@@ -24,4 +24,5 @@ export const navIcons: Record<string, ReactNode> = {
   tasks: s(<><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 3h6v3H9zM8.5 11l1.5 1.5 3-3M8.5 16l1.5 1.5 3-3" strokeLinecap="round" strokeLinejoin="round" /></>),
   receipt: s(<path d="M6 2h12v20l-3-2-3 2-3-2-3 2zM9 7h6M9 11h6M9 15h3" strokeLinecap="round" strokeLinejoin="round" />),
   book: s(<path d="M4 4h9a3 3 0 013 3v13a2.5 2.5 0 00-2.5-2.5H4zM20 4h-2a3 3 0 00-3 3v13a2.5 2.5 0 012.5-2.5H20z" strokeLinecap="round" strokeLinejoin="round" />),
+  car: s(<><path d="M3 13.5l1.8-5.2A2 2 0 016.7 7h10.6a2 2 0 011.9 1.3l1.8 5.2M3 13.5h18v4.5H3zM3 18v2M21 18v2" strokeLinecap="round" strokeLinejoin="round" /><path d="M6.5 15.8h.5M17 15.8h.5" strokeLinecap="round" /></>),
 };

@@ -1,0 +1,130 @@
+import type { Metadata } from "next";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { Card, Eyebrow } from "@/components/ui";
+import { PageHeader, EmptyState } from "@/components/dashboard-ui";
+import { ParkingForm } from "@/components/parking-form";
+import { requireProfile } from "@/lib/auth";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { getResidentUnitId } from "@/lib/occupancy";
+import { VEHICLES_PER_HOME, type Vehicle } from "@/lib/parking";
+import { TOWNHOME_SLUGS } from "@/lib/house-guides";
+
+export const metadata: Metadata = { title: "Parking" };
+export const dynamic = "force-dynamic";
+
+type UnitRow = {
+  label: string;
+  properties: { name: string | null; slug: string | null } | null;
+};
+
+export default async function ParkingPage() {
+  const { user, profile } = await requireProfile("/portal/parking");
+  const unitId = await getResidentUnitId(user.id);
+
+  if (!unitId) {
+    return (
+      <div className="mx-auto max-w-3xl">
+        <PageHeader title="Parking" subtitle="Your registered vehicles." />
+        <EmptyState
+          title="No home on file"
+          body="Give the office a call and we'll get your home linked to your account."
+        />
+      </div>
+    );
+  }
+
+  // Read through the service-role client so a co-tenant sees the whole home's
+  // vehicles the same way the primary leaseholder does.
+  const admin = createAdminClient() as unknown as SupabaseClient;
+  const [{ data: unit }, { data: vehicles }] = await Promise.all([
+    admin
+      .from("units")
+      .select("label, properties(name, slug)")
+      .eq("id", unitId)
+      .maybeSingle<UnitRow>(),
+    admin
+      .from("vehicles")
+      .select("id, make, model, color, year, plate, state, notes")
+      .eq("unit_id", unitId)
+      .order("created_at", { ascending: true })
+      .returns<Vehicle[]>(),
+  ]);
+
+  const firstName = profile?.full_name?.split(" ")[0] ?? "there";
+  const home = unit ? `${unit.properties?.name ?? ""} · ${unit.label}` : null;
+  const isTownhome = TOWNHOME_SLUGS.includes(unit?.properties?.slug ?? "");
+
+  return (
+    <div className="mx-auto max-w-3xl">
+      <PageHeader title="Parking" subtitle={home ? `${firstName} — ${home}` : firstName} />
+
+      <Card className="mb-6 p-6">
+        <Eyebrow>Why we&apos;re asking</Eyebrow>
+        <p className="mt-1 text-sm leading-relaxed text-ink-soft">
+          We&apos;re putting together a list of every vehicle at the property, for every home —
+          not just a few. Right now some residents can&apos;t find a space, and we have cars
+          sitting in spots that nobody can account for. Once we know which car belongs to which
+          home, we can clear out the ones that don&apos;t belong here and leave yours alone.
+        </p>
+        <p className="mt-3 text-sm leading-relaxed text-ink-soft">
+          Please add every vehicle you park here, including a second car, a work vehicle, and a
+          motorcycle. It takes about a minute per car, and the plate is the important part.
+        </p>
+      </Card>
+
+      <Card className="mb-6 p-6">
+        <Eyebrow>Your home&apos;s vehicles</Eyebrow>
+        <p className="mb-5 mt-1 text-sm text-ink-soft">
+          Up to {VEHICLES_PER_HOME} vehicles per home on the property. Everyone on your lease sees
+          and can update this list.
+        </p>
+        <ParkingForm vehicles={vehicles ?? []} limit={VEHICLES_PER_HOME} />
+      </Card>
+
+      <Card className="p-6">
+        <Eyebrow>The parking rules</Eyebrow>
+        <ul className="mt-2 space-y-3 text-sm leading-relaxed text-ink-soft">
+          <li>
+            <strong className="text-ink">Current plates, and it has to run.</strong> Every vehicle
+            on the property must show a current, valid license plate and be operable. A valid
+            temporary tag counts while it&apos;s in date. This one is in your lease, and an
+            unplated or dead vehicle can be towed at the owner&apos;s expense.
+          </li>
+          <li>
+            <strong className="text-ink">
+              Up to {VEHICLES_PER_HOME} vehicles per home.
+            </strong>{" "}
+            There are fewer spaces than there are cars when some homes keep three or four. If you
+            need more room than that, call the office rather than waiting for a notice.
+          </li>
+          {isTownhome && (
+            <li>
+              <strong className="text-ink">One in front, the rest in the back lot.</strong> Please
+              keep to one vehicle in front of your town home. Second vehicles and visitors use the
+              rear parking lot.
+            </li>
+          )}
+          <li>
+            <strong className="text-ink">Never in the fire lane.</strong> It has to stay clear for
+            the fire department — this isn&apos;t ours to bend.
+          </li>
+          <li>
+            <strong className="text-ink">No storage, no repairs, no washing.</strong> No vehicle
+            storage and no trailers, except briefly while you&apos;re moving in. Repairs are
+            limited to a flat tire or topping up fluids — no cars on jacks, no oil changes, and no
+            washing in the lot.
+          </li>
+          <li>
+            <strong className="text-ink">Motorcycles are fine.</strong> We just ask that a
+            motorcycle doesn&apos;t take up a full car space that someone else could use.
+          </li>
+        </ul>
+        <p className="mt-5 text-sm text-ink-soft">
+          Questions, or a situation that doesn&apos;t fit the above? Call the office at{" "}
+          <strong className="text-ink">(720) 527-2596</strong> — we&apos;d rather hear from you
+          first.
+        </p>
+      </Card>
+    </div>
+  );
+}

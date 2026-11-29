@@ -36,12 +36,20 @@ export const TOWN_HOME_RULES: { title: string; body: string }[] = [
     body: "Outside plants, pots, and lawn decorations are limited to your back porch only. None on front sidewalks, rocks, porches, or hung in front.",
   },
   {
+    title: "Register every vehicle you park here",
+    body: "Every vehicle parked on the property must be registered with the office — plate, state, year, make, model, and color. Add yours in the resident portal under Parking, or call the office. A vehicle that isn't registered is not authorized to park here and may be towed at the owner's expense. No parking space is assigned to your home; parking is unassigned and the office controls it.",
+  },
+  {
+    title: "Up to two vehicles per home",
+    body: "No more than two registered vehicles per home may be parked on the property. There are fewer spaces than there are cars when some homes keep three or four. If you need more room than that, call the office and ask — an arrangement made in advance beats a notice. A motorcycle is fine as long as it isn't taking up a full car space someone else could use.",
+  },
+  {
     title: "Parking",
-    body: "No parking in the fire lane. Parking is unassigned, but please limit one vehicle per household in front of the town home. Second vehicles and visitors should use the back parking lot.",
+    body: "No parking in the fire lane, ever — it has to stay clear for the fire department. Please limit one vehicle to the space in front of the town home. Second vehicles and visitors should use the back parking lot.",
   },
   {
     title: "Legal, street-worthy vehicles only",
-    body: "Only vehicles with current tags that are street-worthy may be parked on the property. No vehicle storage and no trailers — except trailers for a short period while moving in.",
+    body: "Only vehicles with current tags that are street-worthy may be parked on the property. A valid, in-date temporary tag counts. No vehicle storage and no trailers — except trailers for a short period while moving in. An unplated or inoperable vehicle may be towed at the owner's expense.",
   },
   {
     title: "No car washing or major repairs",

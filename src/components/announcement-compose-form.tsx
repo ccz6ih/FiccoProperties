@@ -60,6 +60,18 @@ export function AnnouncementComposeForm({ properties }: { properties: PropertyOp
         </div>
       </div>
 
+      <label className="block space-y-1">
+        <span className="text-xs font-medium uppercase tracking-wide text-ink-faint">
+          Email button goes to
+        </span>
+        <select name="cta" className={field} defaultValue="">
+          <option value="">Their portal (default)</option>
+          <option value="parking">Parking — add my vehicles</option>
+          <option value="maintenance">Maintenance</option>
+          <option value="payments">Payments</option>
+        </select>
+      </label>
+
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="block space-y-1">
           <span className="text-xs font-medium uppercase tracking-wide text-ink-faint">

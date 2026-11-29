@@ -1,0 +1,254 @@
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import type { Metadata } from "next";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { Card } from "@/components/ui";
+import { PageHeader, StatCard } from "@/components/dashboard-ui";
+import { OfficeParkingForm } from "@/components/office-parking-form";
+import { removeVehicleForUnit } from "@/app/(admin)/admin/parking/actions";
+import { requireProfile, isStaff } from "@/lib/auth";
+import { createClient } from "@/lib/supabase/server";
+import { VEHICLES_PER_HOME, describeVehicle, type Vehicle } from "@/lib/parking";
+
+export const metadata: Metadata = { title: "Parking" };
+export const dynamic = "force-dynamic";
+
+type PropertyRow = { id: string; name: string; slug: string };
+type UnitRow = { id: string; label: string; status: string; property_id: string };
+type OccRow = {
+  unit_id: string;
+  tenant_name: string | null;
+  tenant_email: string | null;
+  tenant_phone: string | null;
+  occupant_profile_id: string | null;
+};
+type VehicleRow = Vehicle & { unit_id: string | null; profile_id: string | null };
+
+/** Sorts "Unit 2" before "Unit 10", and keeps "House (28)" out of the middle. */
+function unitOrder(label: string): [number, number, string] {
+  const m = label.match(/(\d+)/);
+  const isUnit = /^unit/i.test(label);
+  return [isUnit ? 0 : 1, m ? Number.parseInt(m[1], 10) : 9999, label];
+}
+
+export default async function ParkingRollUp({
+  searchParams,
+}: {
+  searchParams: Promise<{ place?: string }>;
+}) {
+  const { profile } = await requireProfile("/admin/parking");
+  if (!isStaff(profile)) redirect("/portal");
+
+  const sp = await searchParams;
+  const supabase = await createClient();
+  const db = supabase as unknown as SupabaseClient;
+
+  const { data: properties } = await db
+    .from("properties")
+    .select("id, name, slug")
+    .order("name")
+    .returns<PropertyRow[]>();
+
+  const places = properties ?? [];
+  // Villa Victoria is where the parking problem is, so it opens there.
+  const active =
+    places.find((p) => p.slug === sp.place) ??
+    places.find((p) => p.slug === "villa-victoria") ??
+    places[0];
+
+  if (!active) {
+    return (
+      <div className="mx-auto max-w-5xl">
+        <PageHeader title="Parking" subtitle="Registered vehicles, by home." />
+        <Card className="p-6 text-sm text-ink-soft">No properties on file.</Card>
+      </div>
+    );
+  }
+
+  const [{ data: units }, { data: occ }, { data: vehicles }] = await Promise.all([
+    db
+      .from("units")
+      .select("id, label, status, property_id")
+      .eq("property_id", active.id)
+      .returns<UnitRow[]>(),
+    db
+      .from("unit_occupancy")
+      .select("unit_id, tenant_name, tenant_email, tenant_phone, occupant_profile_id")
+      .returns<OccRow[]>(),
+    db
+      .from("vehicles")
+      .select("id, unit_id, profile_id, make, model, color, year, plate, state, notes")
+      .order("created_at", { ascending: true })
+      .returns<VehicleRow[]>(),
+  ]);
+
+  const occByUnit = new Map((occ ?? []).map((o) => [o.unit_id, o]));
+  const vehByUnit = new Map<string, VehicleRow[]>();
+  for (const v of vehicles ?? []) {
+    if (!v.unit_id) continue;
+    const list = vehByUnit.get(v.unit_id) ?? [];
+    list.push(v);
+    vehByUnit.set(v.unit_id, list);
+  }
+
+  const rows = (units ?? [])
+    .map((u) => {
+      const o = occByUnit.get(u.id) ?? null;
+      const vs = vehByUnit.get(u.id) ?? [];
+      return {
+        unit: u,
+        occ: o,
+        vehicles: vs,
+        occupied: u.status === "occupied" && !!o,
+        reachable: !!(o?.tenant_email || o?.occupant_profile_id),
+      };
+    })
+    .sort((a, b) => {
+      const [ax, ay, az] = unitOrder(a.unit.label);
+      const [bx, by, bz] = unitOrder(b.unit.label);
+      return ax - bx || ay - by || az.localeCompare(bz);
+    });
+
+  const occupied = rows.filter((r) => r.occupied);
+  const registered = occupied.filter((r) => r.vehicles.length > 0);
+  const over = occupied.filter((r) => r.vehicles.length > VEHICLES_PER_HOME);
+  const unreachable = occupied.filter((r) => !r.reachable);
+  const totalVehicles = occupied.reduce((s, r) => s + r.vehicles.length, 0);
+
+  return (
+    <div className="mx-auto max-w-5xl">
+      <PageHeader
+        title="Parking"
+        subtitle="Every registered vehicle, by home — so the rule can be shown to have been applied to everybody."
+      />
+
+      <div className="mb-5 flex flex-wrap items-center gap-1.5 print:hidden">
+        {places.map((p) => (
+          <Link
+            key={p.id}
+            href={`/admin/parking?place=${p.slug}`}
+            className={`rounded-lg px-3 py-1.5 text-sm font-medium ${
+              p.id === active.id ? "bg-pine text-cream" : "text-ink-soft hover:bg-sand"
+            }`}
+          >
+            {p.name}
+          </Link>
+        ))}
+      </div>
+
+      <div className="mb-6 grid gap-4 sm:grid-cols-4">
+        <StatCard label="Homes registered" value={`${registered.length} of ${occupied.length}`} />
+        <StatCard label="Vehicles on file" value={String(totalVehicles)} />
+        <StatCard label={`Over ${VEHICLES_PER_HOME}`} value={String(over.length)} />
+        <StatCard label="No email on file" value={String(unreachable.length)} />
+      </div>
+
+      {unreachable.length > 0 && (
+        <Card className="mb-6 p-5 print:hidden">
+          <p className="text-sm font-medium text-ink">
+            {unreachable.length} occupied {unreachable.length === 1 ? "home has" : "homes have"} no
+            email address
+          </p>
+          <p className="mt-1 text-sm text-ink-soft">
+            An emailed request never reaches{" "}
+            {unreachable.length === 1 ? "this home" : "these homes"}, so asking by email alone
+            can&apos;t be called asking everyone. Print the door notice for{" "}
+            {unreachable.map((r) => r.unit.label.replace(/^Unit /i, "")).join(", ")} and log what
+            you collect here.
+          </p>
+          <Link
+            href={`/admin/parking/notice?place=${active.slug}`}
+            className="mt-3 inline-block text-sm font-medium text-pine hover:text-pine-dark"
+          >
+            Print the door notice →
+          </Link>
+        </Card>
+      )}
+
+      <Card className="overflow-hidden">
+        <table className="w-full text-left text-sm">
+          <thead className="border-b border-clay bg-cream text-xs uppercase tracking-wide text-ink-soft">
+            <tr>
+              <th className="px-5 py-3 font-medium">Home</th>
+              <th className="px-5 py-3 font-medium">Resident</th>
+              <th className="px-5 py-3 font-medium">Vehicles</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-clay">
+            {rows.map((r) => {
+              const count = r.vehicles.length;
+              const isOver = count > VEHICLES_PER_HOME;
+              return (
+                <tr key={r.unit.id} className={isOver ? "bg-terracotta-soft/40" : undefined}>
+                  <td className="px-5 py-3 align-top">
+                    <p className="font-medium text-ink">{r.unit.label}</p>
+                    {!r.occupied && (
+                      <p className="text-xs text-ink-faint">{r.unit.status.replace("_", " ")}</p>
+                    )}
+                  </td>
+                  <td className="px-5 py-3 align-top">
+                    <p className="text-ink-soft">{r.occ?.tenant_name ?? "—"}</p>
+                    {r.occupied && !r.reachable && (
+                      <p className="text-xs text-terracotta-dark">
+                        no email{r.occ?.tenant_phone ? ` · ${r.occ.tenant_phone}` : " · no phone"}
+                      </p>
+                    )}
+                  </td>
+                  <td className="px-5 py-3 align-top">
+                    {count === 0 ? (
+                      <p className="text-ink-faint">
+                        {r.occupied ? "Nothing registered" : "—"}
+                      </p>
+                    ) : (
+                      <ul className="space-y-1">
+                        {r.vehicles.map((v) => (
+                          <li key={v.id} className="flex items-start justify-between gap-3">
+                            <span className="text-ink">
+                              {describeVehicle(v)}
+                              {v.notes && (
+                                <span className="block text-xs text-ink-soft">{v.notes}</span>
+                              )}
+                              {!v.profile_id && (
+                                <span className="ml-1 text-xs text-ink-faint">(office)</span>
+                              )}
+                            </span>
+                            <form action={removeVehicleForUnit} className="print:hidden">
+                              <input type="hidden" name="id" value={v.id} />
+                              <button
+                                type="submit"
+                                title="Remove"
+                                className="text-xs text-ink-faint hover:text-terracotta-dark"
+                              >
+                                ✕
+                              </button>
+                            </form>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {isOver && (
+                      <p className="mt-1 text-xs font-semibold text-terracotta-dark">
+                        {count} vehicles — over the limit of {VEHICLES_PER_HOME}
+                      </p>
+                    )}
+                    {r.occupied && (
+                      <div className="mt-1.5">
+                        <OfficeParkingForm unitId={r.unit.id} unitLabel={r.unit.label} />
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </Card>
+
+      <p className="mt-4 text-xs text-ink-faint">
+        House rule: up to {VEHICLES_PER_HOME} vehicles per home on the property. Current plates and
+        an operable vehicle are lease terms and enforceable now; the count is a posted standard,
+        so enforce it by notice going forward rather than treating it as an existing breach.
+      </p>
+    </div>
+  );
+}

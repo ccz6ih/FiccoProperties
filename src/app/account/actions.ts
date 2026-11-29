@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { getResidentUnitId } from "@/lib/occupancy";
 
 export type AccountState = { ok: boolean; error?: string };
 
@@ -128,8 +129,15 @@ export async function addVehicle(
     return { ok: false, error: "Add at least a make or model." };
   }
 
+  // Attach it to their home as well as to them. A vehicle with no unit can't
+  // be counted against the parking limit or shown on the office roll-up, so it
+  // may as well not have been registered.
+  const unitId = await getResidentUnitId(user.id);
+
   const { error } = await supabase.from("vehicles").insert({
     profile_id: user.id,
+    unit_id: unitId,
+    added_by: user.id,
     make,
     model,
     color: (form.get("color") as string)?.trim() || null,
@@ -141,6 +149,7 @@ export async function addVehicle(
   if (error) return { ok: false, error: "Could not add the vehicle. Please try again." };
 
   revalidatePath("/account");
+  revalidatePath("/portal/parking");
   return { ok: true };
 }
 
@@ -153,4 +162,5 @@ export async function deleteVehicle(form: FormData): Promise<void> {
   await supabase.from("vehicles").delete().eq("id", id);
 
   revalidatePath("/account");
+  revalidatePath("/portal/parking");
 }
