@@ -159,7 +159,7 @@ export function MoveOutForm({
           <li>· Takes {firstName} off the rent board and out of next month&apos;s billing</li>
           <li>· Files the tenancy in this home&apos;s history — dates, rent, deposit, all of it</li>
           <li>· Ends the lease and sets the home to make-ready</li>
-          <li>· Emails Lou, Tony and Chris the checklist, the forwarding address and the deposit deadline</li>
+          <li>· Emails Lou and Tony the checklist, the forwarding address and the deposit deadline</li>
           <li>· Stops rent reminders, notices, and the owner report from counting them</li>
           {rentCents ? (
             <li>· The home shows vacant at {formatCents(rentCents)}/mo until someone new is set up</li>

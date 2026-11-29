@@ -9,7 +9,7 @@
  * read these on paper, so it is big type and short lines.
  */
 import { sendNotification, esc } from "@/lib/email";
-import { getOwnerRecipients, sendToEachOwner } from "@/lib/owners";
+import { getOwnerOnlyRecipients, sendToEachOwner } from "@/lib/owners";
 import { formatCents, formatDate } from "@/lib/format";
 
 const PINE = "#2f5d50";
@@ -146,10 +146,15 @@ export function moveOutEmail(s: MoveOutSummary): { subject: string; html: string
   return { subject, html };
 }
 
-/** Email the owners that a home has come empty. Best-effort. */
+/**
+ * Email the owners that a home has come empty. Best-effort.
+ *
+ * Owners only, not the admins: the deposit deadline and the refund check are
+ * theirs to act on.
+ */
 export async function notifyOwnersOfMoveOut(s: MoveOutSummary): Promise<void> {
   const { subject, html } = moveOutEmail(s);
-  const recipients = await getOwnerRecipients();
+  const recipients = await getOwnerOnlyRecipients();
   if (recipients.length === 0) {
     await sendNotification({ subject, html, meta: { kind: "move_out" } });
     return;

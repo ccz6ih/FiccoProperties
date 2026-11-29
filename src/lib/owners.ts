@@ -31,6 +31,27 @@ export async function getOwnerRecipients(): Promise<string[]> {
 }
 
 /**
+ * The owners alone — Lou, Tony and Craig — without the admins.
+ *
+ * Most owner-facing mail includes admins on purpose: they can already read
+ * every screen, so leaving them off told them less than they could look up. A
+ * move-out is the exception. It is a money-and-deadline notice aimed at the
+ * people who sign the deposit check, and it is not Chris's to action.
+ */
+export async function getOwnerOnlyRecipients(): Promise<string[]> {
+  const admin = createAdminClient() as unknown as SupabaseClient;
+  const { data } = await admin
+    .from("profiles")
+    .select("email")
+    .eq("role", "owner")
+    .not("email", "is", null)
+    .returns<{ email: string | null }[]>();
+
+  const owners = (data ?? []).map((r) => r.email?.trim()).filter(Boolean) as string[];
+  return [...new Set(owners)];
+}
+
+/**
  * Send one owner email PER recipient rather than a single message addressed to
  * everyone.
  *
