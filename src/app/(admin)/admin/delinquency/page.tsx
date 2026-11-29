@@ -50,6 +50,13 @@ type Delinquent = {
   movedOut: boolean;
   count: number;
   oldestDue: string;
+  /**
+   * Oldest past-due RENT, which is what "how far behind" actually means. An
+   * unpaid late fee from an earlier month would otherwise drag the date back
+   * and show someone as months behind on rent they have in fact paid. Null
+   * when only fees are outstanding — then they are not late on rent at all.
+   */
+  oldestRentDue: string | null;
 };
 
 function daysBetween(fromIso: string, to: Date): number {
@@ -146,13 +153,17 @@ export default async function AdminDelinquency() {
   for (const c of overdue) {
     const key = c.unit_id ?? c.resident_id ?? c.id;
     const occ = c.unit_id ? occByUnit.get(c.unit_id) ?? null : null;
+    const isLateFee = (c.description ?? "").toLowerCase().includes("late fee");
     const cur = byUnit.get(key);
     if (cur) {
       cur.overdueCents += c.amount_cents;
       cur.count += 1;
-      if (!(c.description ?? "").toLowerCase().includes("late fee")) {
+      if (!isLateFee) {
         cur.rentChargeIds.push(c.id);
         cur.rentOverdueCents += c.amount_cents;
+        if (!cur.oldestRentDue || c.due_date! < cur.oldestRentDue) {
+          cur.oldestRentDue = c.due_date!;
+        }
       }
       cur.items.push({
         description: c.description ?? "Charge",
@@ -171,10 +182,9 @@ export default async function AdminDelinquency() {
         unit: c.units?.label ?? "—",
         property: c.units?.properties?.name ?? "—",
         overdueCents: c.amount_cents,
-        rentOverdueCents: (c.description ?? "").toLowerCase().includes("late fee")
-          ? 0
-          : c.amount_cents,
-        rentChargeIds: (c.description ?? "").toLowerCase().includes("late fee") ? [] : [c.id],
+        rentOverdueCents: isLateFee ? 0 : c.amount_cents,
+        rentChargeIds: isLateFee ? [] : [c.id],
+        oldestRentDue: isLateFee ? null : c.due_date!,
         items: [
           { description: c.description ?? "Charge", amountCents: c.amount_cents, dueDate: c.due_date! },
         ],
@@ -185,9 +195,16 @@ export default async function AdminDelinquency() {
     }
   }
 
-  const rows = [...byUnit.values()].sort(
-    (a, b) => new Date(a.oldestDue).getTime() - new Date(b.oldestDue).getTime()
-  );
+  // Worst first means furthest behind on RENT. Someone carrying only an old
+  // fee is not behind on rent and sorts below those who are.
+  const rows = [...byUnit.values()].sort((a, b) => {
+    if (a.oldestRentDue && b.oldestRentDue) {
+      return new Date(a.oldestRentDue).getTime() - new Date(b.oldestRentDue).getTime();
+    }
+    if (a.oldestRentDue) return -1;
+    if (b.oldestRentDue) return 1;
+    return new Date(a.oldestDue).getTime() - new Date(b.oldestDue).getTime();
+  });
 
   const totalOverdue = rows.reduce((s, r) => s + r.overdueCents, 0);
 
@@ -256,7 +273,7 @@ export default async function AdminDelinquency() {
                   // the whole balance would charge a late fee on a late fee.
                   const suggested = Math.round(r.rentOverdueCents * 0.05);
                   const cap = lateFeeCapCents(r.rentOverdueCents);
-                  const daysLate = daysBetween(r.oldestDue, today);
+                  const daysLate = r.oldestRentDue ? daysBetween(r.oldestRentDue, today) : null;
                   const lateFees = r.unitId ? lateFeesByUnit.get(r.unitId) ?? [] : [];
                   const href = r.residentId
                     ? `/admin/residents/${r.residentId}`
@@ -315,17 +332,25 @@ export default async function AdminDelinquency() {
                           </ul>
                         )}
                       </td>
-                      <td className="px-5 py-3 text-ink-soft">{formatDate(r.oldestDue)}</td>
+                      <td className="px-5 py-3 text-ink-soft">
+                        {r.oldestRentDue ? formatDate(r.oldestRentDue) : "—"}
+                      </td>
                       <td className="px-5 py-3">
-                        <span
-                          className={
-                            daysLate >= 10
-                              ? "font-semibold text-terracotta-dark"
-                              : "text-ink-soft"
-                          }
-                        >
-                          {daysLate} days
-                        </span>
+                        {daysLate === null ? (
+                          <span className="text-ink-faint" title="No past-due rent — fees only">
+                            Fees only
+                          </span>
+                        ) : (
+                          <span
+                            className={
+                              daysLate >= 10
+                                ? "font-semibold text-terracotta-dark"
+                                : "text-ink-soft"
+                            }
+                          >
+                            {daysLate} days
+                          </span>
+                        )}
                       </td>
                       <td className="px-5 py-3">
                         {/* Every unpaid fee is listed — one per month they were
