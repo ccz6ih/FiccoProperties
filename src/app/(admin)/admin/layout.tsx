@@ -22,6 +22,7 @@ export default async function AdminLayout({
     { href: "/admin/funnel", label: "Funnel", icon: navIcons.search },
     { href: "/admin/tours", label: "Tours", icon: navIcons.calendar },
     { href: "/admin/leases", label: "Leases", icon: navIcons.doc },
+    { href: "/admin/leases/scan", label: "Import leases", icon: navIcons.inbox },
     { href: "/admin/renewals", label: "Renewals", icon: navIcons.calendar },
     { href: "/admin/work", label: "All work", icon: navIcons.wrench },
     { href: "/admin/maintenance", label: "Maintenance", icon: navIcons.wrench },
