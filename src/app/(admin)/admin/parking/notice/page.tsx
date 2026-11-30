@@ -353,6 +353,11 @@ export default async function ParkingNotice({
                   <div className="mb-1 h-8 border-b border-ink" />
                   Best phone number
                 </div>
+                <div className="col-span-2">
+                  <div className="mb-1 h-8 border-b border-ink" />
+                  Email address — so we can reach you about your home, and set
+                  up your portal login if you&apos;d like one
+                </div>
               </div>
             </div>
 
