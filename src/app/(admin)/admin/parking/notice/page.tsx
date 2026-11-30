@@ -2,10 +2,11 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { Metadata } from "next";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { Button } from "@/components/ui";
 import { PrintButton } from "@/components/print-button";
 import { requireProfile, isStaff } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { VEHICLES_PER_HOME, describeVehicle, type Vehicle } from "@/lib/parking";
+import { VEHICLES_PER_HOME, VEHICLE_FIELDS, describeVehicle, toVehicle } from "@/lib/parking";
 import { formatDate } from "@/lib/format";
 
 export const metadata: Metadata = { title: "Parking notice" };
@@ -19,7 +20,7 @@ type OccRow = {
   tenant_email: string | null;
   occupant_profile_id: string | null;
 };
-type VehicleRow = Vehicle & { unit_id: string | null };
+type VehicleRow = Parameters<typeof toVehicle>[0] & { unit_id: string | null };
 
 function unitOrder(label: string): [number, number, string] {
   const m = label.match(/(\d+)/);
@@ -66,7 +67,7 @@ export default async function ParkingNotice({
       .returns<OccRow[]>(),
     db
       .from("vehicles")
-      .select("id, unit_id, make, model, color, year, plate, state, notes")
+      .select(`unit_id, ${VEHICLE_FIELDS}`)
       .returns<VehicleRow[]>(),
   ]);
 
@@ -146,6 +147,34 @@ export default async function ParkingNotice({
           </Link>
         </div>
 
+        <form
+          method="get"
+          className="mb-6 flex flex-wrap items-end gap-3 rounded-xl border border-clay bg-white p-4 print:hidden"
+        >
+          <input type="hidden" name="place" value={active.slug} />
+          {!onlyUnreachable && <input type="hidden" name="who" value="all" />}
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium uppercase tracking-wide text-ink-faint">
+              Policy takes effect
+            </span>
+            <input
+              type="date"
+              name="by"
+              defaultValue={byDate}
+              className="rounded-lg border border-clay-deep bg-white px-3 py-2 text-sm text-ink"
+            />
+          </label>
+          <Button type="submit" variant="outline" className="h-10">
+            Set date
+          </Button>
+          <p className="flex-1 text-xs text-ink-soft">
+            Set this to the same date the emailed announcement gives, or the printed sheets and
+            the email will state different effective dates — which is the first thing anyone
+            disputing a notice will point at. Left alone it drifts to two weeks from whenever you
+            open this page.
+          </p>
+        </form>
+
         {rows.length === 0 && (
           <div className="rounded-2xl border border-clay bg-white p-6 text-sm text-ink-soft print:hidden">
             Nothing to print — every occupied home here has an email on file.
@@ -197,6 +226,7 @@ export default async function ParkingNotice({
                 <tr className="border-b-2 border-ink text-left text-xs uppercase tracking-wide text-ink-soft">
                   <th className="py-2 pr-2 font-medium">License plate</th>
                   <th className="py-2 pr-2 font-medium">State</th>
+                  <th className="py-2 pr-2 font-medium">Tag expires</th>
                   <th className="py-2 pr-2 font-medium">Year</th>
                   <th className="py-2 pr-2 font-medium">Make</th>
                   <th className="py-2 pr-2 font-medium">Model</th>
@@ -206,13 +236,15 @@ export default async function ParkingNotice({
               <tbody>
                 {r.vehicles.map((v) => (
                   <tr key={v.id} className="border-b border-clay">
-                    <td className="py-2.5 pr-2 text-ink" colSpan={6}>
-                      Already on file: {describeVehicle(v)}
+                    <td className="py-2.5 pr-2 text-ink" colSpan={7}>
+                      Already on file: {describeVehicle(toVehicle(v))}
+                      {v.plate_expires ? ` · tag expires ${formatDate(v.plate_expires)}` : ""}
                     </td>
                   </tr>
                 ))}
                 {Array.from({ length: WRITE_IN_ROWS }).map((_, i) => (
                   <tr key={i} className="border-b border-ink/30">
+                    <td className="h-10 pr-2" />
                     <td className="h-10 pr-2" />
                     <td className="h-10 pr-2" />
                     <td className="h-10 pr-2" />
@@ -249,10 +281,14 @@ export default async function ParkingNotice({
                 through.
               </li>
               <li>
-                <strong>Current plates, and it has to run.</strong> Every vehicle must display a
-                current, valid license plate and be operable. A valid temporary tag counts while
-                it is in date. An unplated or inoperable vehicle may be towed at the vehicle
-                owner&apos;s expense.
+                <strong>Plates must be present and not expired, and it has to run.</strong> Every
+                vehicle must display a license plate that is current and in date, and must be
+                operable. A temporary tag counts only while it is still in date —{" "}
+                <strong>an expired tag is treated the same as no plate at all.</strong> A vehicle
+                with a missing or expired plate, or one that does not run, may be towed at the
+                vehicle owner&apos;s expense and may also be reported to the City of Wheat Ridge
+                as a nonoperative vehicle. If you are waiting on the DMV, tell the office now and
+                we will work with you.
               </li>
               <li>
                 <strong>No space is assigned to your home.</strong> Parking here is unassigned and

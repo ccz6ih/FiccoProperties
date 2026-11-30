@@ -8,7 +8,15 @@ import { OfficeParkingForm } from "@/components/office-parking-form";
 import { removeVehicleForUnit } from "@/app/(admin)/admin/parking/actions";
 import { requireProfile, isStaff } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { VEHICLES_PER_HOME, describeVehicle, type Vehicle } from "@/lib/parking";
+import {
+  VEHICLES_PER_HOME,
+  VEHICLE_FIELDS,
+  describeVehicle,
+  plateStatus,
+  PLATE_LABEL,
+  toVehicle,
+  type Vehicle,
+} from "@/lib/parking";
 
 export const metadata: Metadata = { title: "Parking" };
 export const dynamic = "force-dynamic";
@@ -22,7 +30,12 @@ type OccRow = {
   tenant_phone: string | null;
   occupant_profile_id: string | null;
 };
-type VehicleRow = Vehicle & { unit_id: string | null; profile_id: string | null };
+type VehicleRow = Parameters<typeof toVehicle>[0] & {
+  unit_id: string | null;
+  profile_id: string | null;
+};
+/** A vehicle plus the two office-only facts the roll-up shows beside it. */
+type RollUpVehicle = Vehicle & { id: string; officeEntered: boolean };
 
 /** Sorts "Unit 2" before "Unit 10", and keeps "House (28)" out of the middle. */
 function unitOrder(label: string): [number, number, string] {
@@ -77,17 +90,19 @@ export default async function ParkingRollUp({
       .returns<OccRow[]>(),
     db
       .from("vehicles")
-      .select("id, unit_id, profile_id, make, model, color, year, plate, state, notes")
+      .select(`unit_id, profile_id, ${VEHICLE_FIELDS}`)
       .order("created_at", { ascending: true })
       .returns<VehicleRow[]>(),
   ]);
 
+  const today = new Date().toISOString().slice(0, 10);
+
   const occByUnit = new Map((occ ?? []).map((o) => [o.unit_id, o]));
-  const vehByUnit = new Map<string, VehicleRow[]>();
+  const vehByUnit = new Map<string, RollUpVehicle[]>();
   for (const v of vehicles ?? []) {
     if (!v.unit_id) continue;
     const list = vehByUnit.get(v.unit_id) ?? [];
-    list.push(v);
+    list.push({ ...toVehicle(v), officeEntered: !v.profile_id });
     vehByUnit.set(v.unit_id, list);
   }
 
@@ -114,6 +129,17 @@ export default async function ParkingRollUp({
   const over = occupied.filter((r) => r.vehicles.length > VEHICLES_PER_HOME);
   const unreachable = occupied.filter((r) => !r.reachable);
   const totalVehicles = occupied.reduce((s, r) => s + r.vehicles.length, 0);
+  // The tow/enforce worklist: a plate that is missing or out of date. An
+  // unknown expiry is not on it — we simply never asked, and that is a phone
+  // call, not a notice.
+  const badPlates = occupied.flatMap((r) =>
+    r.vehicles
+      .filter((v) => {
+        const s = plateStatus(v, today);
+        return s === "none" || s === "expired";
+      })
+      .map((v) => ({ unit: r.unit.label, vehicle: v }))
+  );
 
   return (
     <div className="mx-auto max-w-5xl">
@@ -136,12 +162,39 @@ export default async function ParkingRollUp({
         ))}
       </div>
 
-      <div className="mb-6 grid gap-4 sm:grid-cols-4">
+      <div className="mb-6 grid gap-4 sm:grid-cols-5">
         <StatCard label="Homes registered" value={`${registered.length} of ${occupied.length}`} />
         <StatCard label="Vehicles on file" value={String(totalVehicles)} />
         <StatCard label={`Over ${VEHICLES_PER_HOME}`} value={String(over.length)} />
+        <StatCard label="Plate missing / expired" value={String(badPlates.length)} />
         <StatCard label="No email on file" value={String(unreachable.length)} />
       </div>
+
+      {badPlates.length > 0 && (
+        <Card className="mb-6 border-terracotta/40 p-5 print:hidden">
+          <p className="text-sm font-medium text-terracotta-dark">
+            {badPlates.length} {badPlates.length === 1 ? "vehicle has" : "vehicles have"} no plate
+            or an expired tag
+          </p>
+          <ul className="mt-2 space-y-1 text-sm text-ink-soft">
+            {badPlates.map(({ unit, vehicle }) => (
+              <li key={vehicle.id}>
+                <strong className="text-ink">{unit}</strong> — {describeVehicle(vehicle)}
+                {" · "}
+                <span className="font-semibold text-terracotta-dark">
+                  {PLATE_LABEL[plateStatus(vehicle, today)]}
+                  {vehicle.plateExpires ? ` ${vehicle.plateExpires}` : ""}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-3 text-xs text-ink-soft">
+            Current plates and an operable vehicle are enforceable now, not from the policy date.
+            An expired tag also counts as &ldquo;legally incapable of operating&rdquo; for a Wheat
+            Ridge nuisance report, which puts the notice work on the city.
+          </p>
+        </Card>
+      )}
 
       {unreachable.length > 0 && (
         <Card className="mb-6 p-5 print:hidden">
@@ -201,15 +254,27 @@ export default async function ParkingRollUp({
                       </p>
                     ) : (
                       <ul className="space-y-1">
-                        {r.vehicles.map((v) => (
+                        {r.vehicles.map((v) => {
+                          const ps = plateStatus(v, today);
+                          return (
                           <li key={v.id} className="flex items-start justify-between gap-3">
                             <span className="text-ink">
                               {describeVehicle(v)}
+                              {v.officeEntered && (
+                                <span className="ml-1 text-xs text-ink-faint">(office)</span>
+                              )}
+                              {ps !== "ok" && (
+                                <span
+                                  className={`block text-xs font-semibold ${
+                                    ps === "unknown" ? "text-ink-faint" : "text-terracotta-dark"
+                                  }`}
+                                >
+                                  {PLATE_LABEL[ps]}
+                                  {v.plateExpires ? ` — ${v.plateExpires}` : ""}
+                                </span>
+                              )}
                               {v.notes && (
                                 <span className="block text-xs text-ink-soft">{v.notes}</span>
-                              )}
-                              {!v.profile_id && (
-                                <span className="ml-1 text-xs text-ink-faint">(office)</span>
                               )}
                             </span>
                             <form action={removeVehicleForUnit} className="print:hidden">
@@ -223,7 +288,8 @@ export default async function ParkingRollUp({
                               </button>
                             </form>
                           </li>
-                        ))}
+                          );
+                        })}
                       </ul>
                     )}
                     {isOver && (

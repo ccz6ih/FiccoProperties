@@ -17,6 +17,11 @@ function year(value: FormDataEntryValue | null): number | null {
 
 const str = (form: FormData, key: string) => (form.get(key) as string)?.trim() || null;
 
+function isoDate(value: FormDataEntryValue | null): string | null {
+  const s = (value as string)?.trim();
+  return s && /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
+}
+
 /**
  * The office records a vehicle against a home.
  *
@@ -55,6 +60,7 @@ export async function addVehicleForUnit(
     year: year(form.get("year")),
     plate,
     state: str(form, "state") ?? "CO",
+    plate_expires: isoDate(form.get("plate_expires")),
     notes: str(form, "notes"),
   });
   if (error) return { ok: false, error: "Could not save that vehicle. Please try again." };

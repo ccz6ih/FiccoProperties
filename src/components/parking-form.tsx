@@ -3,7 +3,7 @@
 import { useActionState, useEffect, useRef } from "react";
 import { Button } from "@/components/ui";
 import { registerVehicle, removeVehicle, type ParkingState } from "@/app/(resident)/portal/parking/actions";
-import { describeVehicle, type Vehicle } from "@/lib/parking";
+import { describeVehicle, plateStatus, PLATE_LABEL, type Vehicle } from "@/lib/parking";
 
 const initial: ParkingState = { ok: false };
 
@@ -13,9 +13,12 @@ const inputClass =
 export function ParkingForm({
   vehicles,
   limit,
+  today,
 }: {
   vehicles: Vehicle[];
   limit: number;
+  /** Today as YYYY-MM-DD, resolved on the server so the page stays pure. */
+  today: string;
 }) {
   const [state, action, pending] = useActionState(registerVehicle, initial);
   const formRef = useRef<HTMLFormElement>(null);
@@ -30,10 +33,20 @@ export function ParkingForm({
     <div>
       {vehicles.length > 0 ? (
         <ul className="mb-6 divide-y divide-clay">
-          {vehicles.map((v) => (
+          {vehicles.map((v) => {
+            const status = plateStatus(v, today);
+            return (
             <li key={v.id} className="flex items-center justify-between gap-3 py-3">
               <div>
                 <p className="text-sm font-medium text-ink">{describeVehicle(v)}</p>
+                {(status === "none" || status === "expired" || status === "soon") && (
+                  <p className="text-xs font-semibold text-terracotta-dark">
+                    {PLATE_LABEL[status]}
+                    {status === "expired" || status === "soon"
+                      ? ` — ${v.plateExpires}. Please renew it, or call us if you're waiting on the DMV.`
+                      : " — please add it."}
+                  </p>
+                )}
                 {v.notes && <p className="text-xs text-ink-soft">{v.notes}</p>}
               </div>
               <form action={removeVehicle}>
@@ -47,7 +60,8 @@ export function ParkingForm({
                 </Button>
               </form>
             </li>
-          ))}
+            );
+          })}
         </ul>
       ) : (
         <p className="mb-6 rounded-xl border border-clay bg-cream px-4 py-3 text-sm text-ink-soft">
@@ -89,12 +103,19 @@ export function ParkingForm({
             <input name="state" className={inputClass} placeholder="CO" defaultValue="CO" />
           </label>
           <label className="block space-y-1.5">
-            <span className="text-sm font-medium text-ink">Year</span>
-            <input name="year" inputMode="numeric" className={inputClass} placeholder="2019" />
+            <span className="text-sm font-medium text-ink">Tag expires</span>
+            <input type="date" name="plate_expires" className={inputClass} />
+            <span className="block text-xs text-ink-soft">
+              Off your plate sticker or temporary tag.
+            </span>
           </label>
         </div>
 
-        <div className="grid gap-4 sm:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-4">
+          <label className="block space-y-1.5">
+            <span className="text-sm font-medium text-ink">Year</span>
+            <input name="year" inputMode="numeric" className={inputClass} placeholder="2019" />
+          </label>
           <label className="block space-y-1.5">
             <span className="text-sm font-medium text-ink">Make</span>
             <input name="make" className={inputClass} placeholder="Honda" />

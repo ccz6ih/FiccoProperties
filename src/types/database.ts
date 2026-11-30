@@ -1214,6 +1214,7 @@ export type Database = {
           model: string | null
           notes: string | null
           plate: string | null
+          plate_expires: string | null
           profile_id: string | null
           state: string | null
           unit_id: string | null
@@ -1228,6 +1229,7 @@ export type Database = {
           model?: string | null
           notes?: string | null
           plate?: string | null
+          plate_expires?: string | null
           profile_id?: string | null
           state?: string | null
           unit_id?: string | null
@@ -1242,6 +1244,7 @@ export type Database = {
           model?: string | null
           notes?: string | null
           plate?: string | null
+          plate_expires?: string | null
           profile_id?: string | null
           state?: string | null
           unit_id?: string | null

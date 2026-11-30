@@ -47,16 +47,20 @@ export function OfficeParkingForm({ unitId, unitLabel }: { unitId: string; unitL
       <div className="grid gap-2 sm:grid-cols-6">
         <input name="plate" className={`${inputClass} sm:col-span-2`} placeholder="Plate" />
         <input name="state" className={inputClass} placeholder="CO" defaultValue="CO" />
+        <label className="sm:col-span-3 block">
+          <span className="mb-0.5 block text-[11px] text-ink-faint">Tag expires</span>
+          <input type="date" name="plate_expires" className={inputClass} />
+        </label>
+      </div>
+      <div className="grid gap-2 sm:grid-cols-6">
         <input name="year" inputMode="numeric" className={inputClass} placeholder="Year" />
         <input name="make" className={inputClass} placeholder="Make" />
         <input name="model" className={inputClass} placeholder="Model" />
-      </div>
-      <div className="grid gap-2 sm:grid-cols-6">
         <input name="color" className={inputClass} placeholder="Color" />
         <input
           name="notes"
-          className={`${inputClass} sm:col-span-5`}
-          placeholder={`Notes — e.g. temp tag expires 12/15, motorcycle, tagged ${unitLabel}`}
+          className={`${inputClass} sm:col-span-2`}
+          placeholder={`Notes — motorcycle, tagged ${unitLabel}, etc.`}
         />
       </div>
       <div className="flex gap-2">

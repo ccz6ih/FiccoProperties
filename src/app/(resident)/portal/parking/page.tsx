@@ -6,7 +6,7 @@ import { ParkingForm } from "@/components/parking-form";
 import { requireProfile } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getResidentUnitId } from "@/lib/occupancy";
-import { VEHICLES_PER_HOME, type Vehicle } from "@/lib/parking";
+import { VEHICLES_PER_HOME, VEHICLE_FIELDS, toVehicle } from "@/lib/parking";
 import { TOWNHOME_SLUGS } from "@/lib/house-guides";
 
 export const metadata: Metadata = { title: "Parking" };
@@ -44,11 +44,13 @@ export default async function ParkingPage() {
       .maybeSingle<UnitRow>(),
     admin
       .from("vehicles")
-      .select("id, make, model, color, year, plate, state, notes")
+      .select(VEHICLE_FIELDS)
       .eq("unit_id", unitId)
       .order("created_at", { ascending: true })
-      .returns<Vehicle[]>(),
+      .returns<Parameters<typeof toVehicle>[0][]>(),
   ]);
+
+  const today = new Date().toISOString().slice(0, 10);
 
   const firstName = profile?.full_name?.split(" ")[0] ?? "there";
   const home = unit ? `${unit.properties?.name ?? ""} · ${unit.label}` : null;
@@ -78,7 +80,11 @@ export default async function ParkingPage() {
           Up to {VEHICLES_PER_HOME} vehicles per home on the property. Everyone on your lease sees
           and can update this list.
         </p>
-        <ParkingForm vehicles={vehicles ?? []} limit={VEHICLES_PER_HOME} />
+        <ParkingForm
+          vehicles={(vehicles ?? []).map(toVehicle)}
+          limit={VEHICLES_PER_HOME}
+          today={today}
+        />
       </Card>
 
       <Card className="p-6">
@@ -86,9 +92,12 @@ export default async function ParkingPage() {
         <ul className="mt-2 space-y-3 text-sm leading-relaxed text-ink-soft">
           <li>
             <strong className="text-ink">Current plates, and it has to run.</strong> Every vehicle
-            on the property must show a current, valid license plate and be operable. A valid
-            temporary tag counts while it&apos;s in date. This one is in your lease, and an
-            unplated or dead vehicle can be towed at the owner&apos;s expense.
+            must show a license plate that is <strong className="text-ink">present and not
+            expired</strong>, and must be operable. A temporary tag counts only while it is still
+            in date — an expired tag is treated the same as no plate at all. A missing, expired or
+            dead vehicle can be towed at the owner&apos;s expense. If you are waiting on the DMV,
+            tell us now and we will work with you; we only act on the ones we have heard nothing
+            about.
           </li>
           <li>
             <strong className="text-ink">
