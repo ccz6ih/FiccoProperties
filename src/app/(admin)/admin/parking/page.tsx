@@ -179,7 +179,7 @@ export default async function ParkingRollUp({
           <ul className="mt-2 space-y-1 text-sm text-ink-soft">
             {badPlates.map(({ unit, vehicle }) => (
               <li key={vehicle.id}>
-                <strong className="text-ink">{unit}</strong> — {describeVehicle(vehicle)}
+                <strong className="text-ink">{unit}</strong>{" "}— {describeVehicle(vehicle)}
                 {" · "}
                 <span className="font-semibold text-terracotta-dark">
                   {PLATE_LABEL[plateStatus(vehicle, today)]}

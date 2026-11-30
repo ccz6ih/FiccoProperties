@@ -96,7 +96,7 @@ export default async function ParkingPage() {
         <Eyebrow>The parking rules</Eyebrow>
         <ul className="mt-2 space-y-3 text-sm leading-relaxed text-ink-soft">
           <li>
-            <strong className="text-ink">Current plates, and it has to run.</strong> Every vehicle
+            <strong className="text-ink">Current plates, and it has to run.</strong>{" "}Every vehicle
             must show a license plate that is <strong className="text-ink">present and not
             expired</strong>, and must be operable. A temporary tag counts only while it is still
             in date — an expired tag is treated the same as no plate at all. A missing, expired or
@@ -113,29 +113,29 @@ export default async function ParkingPage() {
           </li>
           {isTownhome && (
             <li>
-              <strong className="text-ink">One in front, the rest in the back lot.</strong> Please
+              <strong className="text-ink">One in front, the rest in the back lot.</strong>{" "}Please
               keep to one vehicle in front of your town home. Second vehicles and visitors use the
               rear parking lot.
             </li>
           )}
           <li>
-            <strong className="text-ink">Never in the fire lane.</strong> It has to stay clear for
+            <strong className="text-ink">Never in the fire lane.</strong>{" "}It has to stay clear for
             the fire department — this isn&apos;t ours to bend.
           </li>
           <li>
-            <strong className="text-ink">No storage, no repairs, no washing.</strong> No vehicle
+            <strong className="text-ink">No storage, no repairs, no washing.</strong>{" "}No vehicle
             storage and no trailers, except briefly while you&apos;re moving in. Repairs are
             limited to a flat tire or topping up fluids — no cars on jacks, no oil changes, and no
             washing in the lot.
           </li>
           <li>
-            <strong className="text-ink">Motorcycles are fine.</strong> We just ask that a
+            <strong className="text-ink">Motorcycles are fine.</strong>{" "}We just ask that a
             motorcycle doesn&apos;t take up a full car space that someone else could use.
           </li>
         </ul>
         <p className="mt-5 text-sm text-ink-soft">
           Questions, or a situation that doesn&apos;t fit the above? Call the office at{" "}
-          <strong className="text-ink">(720) 527-2596</strong> — we&apos;d rather hear from you
+          <strong className="text-ink">(720) 527-2596</strong>{" "}— we&apos;d rather hear from you
           first.
         </p>
       </Card>

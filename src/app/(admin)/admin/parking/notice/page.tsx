@@ -274,44 +274,44 @@ export default async function ParkingNotice({
             </p>
             <ol className="mb-5 list-decimal space-y-2 pl-5 text-sm leading-relaxed text-ink">
               <li>
-                <strong>Every vehicle must be registered.</strong> Any vehicle parked on the
+                <strong>Every vehicle must be registered.</strong>{" "}Any vehicle parked on the
                 property must be registered with the office — plate, state, year, make, model and
                 color. A vehicle that is not registered is not authorized to park here and may be
                 towed at the vehicle owner&apos;s expense.
               </li>
               <li>
-                <strong>No more than {VEHICLES_PER_HOME} registered vehicles per home</strong> may
+                <strong>No more than {VEHICLES_PER_HOME} registered vehicles per home</strong>{" "}may
                 be parked on the property, unless the office agrees otherwise in writing. There
                 are not enough spaces when some homes keep three or four. If you need more room
                 than that, call the office before {formatDate(byDate)} and we will talk it
                 through.
               </li>
               <li>
-                <strong>Plates must be present and not expired, and it has to run.</strong> Every
+                <strong>Plates must be present and not expired, and it has to run.</strong>{" "}Every
                 vehicle must display a license plate that is current and in date, and must be
                 operable. A temporary tag counts only while it is still in date —{" "}
-                <strong>an expired tag is treated the same as no plate at all.</strong> A vehicle
+                <strong>an expired tag is treated the same as no plate at all.</strong>{" "}A vehicle
                 with a missing or expired plate, or one that does not run, may be towed at the
                 vehicle owner&apos;s expense and may also be reported to the City of Wheat Ridge
                 as a nonoperative vehicle. If you are waiting on the DMV, tell the office now and
                 we will work with you.
               </li>
               <li>
-                <strong>No space is assigned to your home.</strong> Parking here is unassigned and
+                <strong>No space is assigned to your home.</strong>{" "}Parking here is unassigned and
                 is a privilege the office controls — it is not a space rented to you with your
                 home.
               </li>
               <li>
-                <strong>Never in the fire lane.</strong> It has to stay clear for the fire
+                <strong>Never in the fire lane.</strong>{" "}It has to stay clear for the fire
                 department.
               </li>
               <li>
-                <strong>No storage, no repairs, no washing.</strong> No vehicle storage and no
+                <strong>No storage, no repairs, no washing.</strong>{" "}No vehicle storage and no
                 trailers, except briefly while moving in or out. Repairs are limited to changing a
                 flat tire or adding fluids — no cars on jacks and no oil changes.
               </li>
               <li>
-                <strong>Motorcycles are fine</strong> as long as one isn&apos;t taking up a full
+                <strong>Motorcycles are fine</strong>{" "}as long as one isn&apos;t taking up a full
                 car space that somebody else could use.
               </li>
             </ol>
@@ -332,7 +332,7 @@ export default async function ParkingNotice({
 
             <div className="mb-5 border-t-2 border-ink pt-4">
               <p className="mb-3 text-sm leading-relaxed text-ink">
-                <strong>Please sign and return.</strong> Signing says you received this policy and
+                <strong>Please sign and return.</strong>{" "}Signing says you received this policy and
                 that the vehicles written above are the ones your home parks here. It is not an
                 admission of anything.
               </p>
@@ -382,7 +382,7 @@ export default async function ParkingNotice({
             <div className="border-t border-clay pt-4 text-sm text-ink-soft">
               <p>
                 You can also add your vehicles yourself at{" "}
-                <strong className="text-ink">38thaveproperties.com</strong> → Parking. If you
+                <strong className="text-ink">38thaveproperties.com</strong>{" "}→ Parking. If you
                 don&apos;t have a portal login yet, call the office and we&apos;ll set one up.
               </p>
               <p className="mt-3">
