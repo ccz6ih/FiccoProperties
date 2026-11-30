@@ -3,10 +3,73 @@
 import { revalidatePath } from "next/cache";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { requireProfile } from "@/lib/auth";
 import { getResidentUnitId } from "@/lib/occupancy";
+import { sendNotification, notificationHtml } from "@/lib/email";
+import { VEHICLES_PER_HOME, describeVehicle, toVehicle } from "@/lib/parking";
 
 export type ParkingState = { ok: boolean; error?: string; notice?: string };
+
+const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || "https://38thaveproperties.com").replace(/\/$/, "");
+
+/**
+ * Tell the office a vehicle just came in.
+ *
+ * Every other thing a resident does in the portal emails staff. Registration
+ * did not, which during a two-week parking census would have meant refreshing
+ * a page and hoping — and the whole point of the census is knowing who has
+ * replied before the deadline, not after it.
+ *
+ * Best-effort: a registration must never fail because an email did.
+ */
+async function tellTheOffice(unitId: string, residentName: string | null): Promise<void> {
+  try {
+    const admin = createAdminClient() as unknown as SupabaseClient;
+
+    const [{ data: unit }, { data: rows }] = await Promise.all([
+      admin
+        .from("units")
+        .select("label, properties(name)")
+        .eq("id", unitId)
+        .maybeSingle<{ label: string; properties: { name: string | null } | null }>(),
+      admin
+        .from("vehicles")
+        .select("make, model, color, year, plate, state, plate_expires, notes, id")
+        .eq("unit_id", unitId)
+        .order("created_at", { ascending: true })
+        .returns<Parameters<typeof toVehicle>[0][]>(),
+    ]);
+
+    const all = (rows ?? []).map(toVehicle);
+    const latest = all[all.length - 1];
+    const home = [unit?.properties?.name, unit?.label].filter(Boolean).join(" — ") || "a home";
+    const over = all.length > VEHICLES_PER_HOME;
+
+    await sendNotification({
+      subject: `${over ? "⚠️ " : ""}Vehicle registered — ${home}${
+        over ? ` (now ${all.length}, over the limit)` : ""
+      }`,
+      html: notificationHtml("A resident registered a vehicle", [
+        ["Home", home],
+        ["Registered by", residentName ?? "a resident"],
+        ["Vehicle", latest ? describeVehicle(latest) : "—"],
+        ["Tag expires", latest?.plateExpires ?? "not given"],
+        ["Notes", latest?.notes ?? "—"],
+        [
+          "This home now has",
+          `${all.length} vehicle${all.length === 1 ? "" : "s"}${
+            over ? ` — over the limit of ${VEHICLES_PER_HOME}` : ""
+          }`,
+        ],
+        ["Parking board", `${APP_URL}/admin/parking`],
+      ]),
+      meta: { kind: "parking", refType: "unit", refId: unitId },
+    });
+  } catch {
+    /* a failed heads-up must not undo a successful registration */
+  }
+}
 
 /** Parse a form value to an integer, or null if blank/invalid. */
 function year(value: FormDataEntryValue | null): number | null {
@@ -37,7 +100,7 @@ export async function registerVehicle(
   _prev: ParkingState,
   form: FormData
 ): Promise<ParkingState> {
-  const { user } = await requireProfile("/portal/parking");
+  const { user, profile } = await requireProfile("/portal/parking");
 
   const make = str(form, "make");
   const model = str(form, "model");
@@ -72,7 +135,10 @@ export async function registerVehicle(
   });
   if (error) return { ok: false, error: "Could not save that vehicle. Please try again." };
 
+  await tellTheOffice(unitId, profile?.full_name ?? null);
+
   revalidatePath("/portal/parking");
+  revalidatePath("/admin/parking");
   revalidatePath("/account");
   return { ok: true, notice: "Registered. Thank you." };
 }
