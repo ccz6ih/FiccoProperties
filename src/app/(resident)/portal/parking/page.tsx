@@ -63,14 +63,19 @@ export default async function ParkingPage() {
       <Card className="mb-6 p-6">
         <Eyebrow>Why we&apos;re asking</Eyebrow>
         <p className="mt-1 text-sm leading-relaxed text-ink-soft">
-          We&apos;re putting together a list of every vehicle at the property, for every home —
-          not just a few. Right now some residents can&apos;t find a space, and we have cars
-          sitting in spots that nobody can account for. Once we know which car belongs to which
-          home, we can clear out the ones that don&apos;t belong here and leave yours alone.
+          Several residents told us they couldn&apos;t find anywhere to park at their own home.
+          They were right to tell us, and we&apos;re fixing it.
         </p>
         <p className="mt-3 text-sm leading-relaxed text-ink-soft">
-          Please add every vehicle you park here, including a second car, a work vehicle, and a
-          motorcycle. It takes about a minute per car, and the plate is the important part.
+          There are cars in these lots that nobody can account for, taking spaces from people who
+          live here. We can&apos;t have them removed, because from the outside there&apos;s no way
+          to tell a neglected car from yours. The moment we know which vehicle belongs to which
+          home, that problem goes away — we clear out what doesn&apos;t belong and leave your car
+          completely alone.
+        </p>
+        <p className="mt-3 text-sm leading-relaxed text-ink-soft">
+          So please add every vehicle you park here — a second car, a work vehicle, a motorcycle.
+          About a minute each. The plate and its expiry date are the parts that matter.
         </p>
       </Card>
 

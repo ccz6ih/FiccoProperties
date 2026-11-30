@@ -34,9 +34,13 @@ export function AnnouncementComposeForm({ properties }: { properties: PropertyOp
         </span>
         <textarea
           name="body"
-          rows={4}
+          rows={10}
           required
-          placeholder={"What's happening, when, and what residents should do.\n\nBlank line = new paragraph."}
+          placeholder={
+            "What's happening, when, and what residents should do.\n\n" +
+            "Blank line = new paragraph. Start a line with ## for a heading, " +
+            "or 1. / - for a list. **Bold** works too."
+          }
           className={field}
         />
       </label>

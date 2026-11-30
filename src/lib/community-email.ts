@@ -6,16 +6,63 @@ const INK = "#2c2622";
 const FAINT = "#9b9286";
 const LINE = "#e6dcc8";
 
-/** Turn a plain-text body into HTML paragraphs (blank line = new paragraph). */
+/**
+ * Inline emphasis, applied after escaping so the markers can never smuggle
+ * HTML in: **like this** becomes bold.
+ */
+function inline(text: string): string {
+  return esc(text)
+    .replace(/\*\*(.+?)\*\*/g, `<strong style="color:${INK}">$1</strong>`)
+    .replace(/\n/g, "<br/>");
+}
+
+/**
+ * Turn a plain-text body into HTML blocks. A blank line separates blocks, and
+ * a block is read as:
+ *
+ *   ## Heading        → a real heading
+ *   1. / 2. / 3. …    → a numbered list
+ *   - / •             → a bulleted list
+ *   anything else     → a paragraph
+ *
+ * Before this, a numbered policy arrived as a run of identical paragraphs each
+ * starting with a digit, and a heading arrived as a shouty sentence — which
+ * read as a wall of text exactly when residents most needed to find the one
+ * line that applied to them.
+ */
 function paragraphs(body: string): string {
+  const P = `margin:0 0 14px;font-size:14px;line-height:1.65;color:${INK}`;
+
   return body
     .split(/\n{2,}/)
-    .map((p) => p.trim())
+    .map((b) => b.trim())
     .filter(Boolean)
-    .map(
-      (p) =>
-        `<p style="margin:0 0 14px;font-size:14px;line-height:1.65;color:${INK}">${esc(p).replace(/\n/g, "<br/>")}</p>`
-    )
+    .map((block) => {
+      if (block.startsWith("## ")) {
+        return `<h2 style="margin:26px 0 12px;font-family:Georgia,'Times New Roman',serif;font-size:17px;font-weight:600;line-height:1.35;color:${INK}">${inline(
+          block.slice(3).trim()
+        )}</h2>`;
+      }
+
+      const lines = block.split("\n").map((l) => l.trim()).filter(Boolean);
+      const numbered = lines.length > 0 && lines.every((l) => /^\d+[.)]\s+/.test(l));
+      const bulleted = lines.length > 0 && lines.every((l) => /^[-•]\s+/.test(l));
+
+      if (numbered || bulleted) {
+        const items = lines
+          .map(
+            (l) =>
+              `<li style="margin:0 0 10px;font-size:14px;line-height:1.6;color:${INK}">${inline(
+                l.replace(/^(\d+[.)]|[-•])\s+/, "")
+              )}</li>`
+          )
+          .join("");
+        const tag = numbered ? "ol" : "ul";
+        return `<${tag} style="margin:0 0 16px;padding-left:22px">${items}</${tag}>`;
+      }
+
+      return `<p style="${P}">${inline(block)}</p>`;
+    })
     .join("");
 }
 

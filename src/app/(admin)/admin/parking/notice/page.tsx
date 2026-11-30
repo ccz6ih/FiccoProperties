@@ -204,21 +204,27 @@ export default async function ParkingNotice({
             </div>
 
             <h2 className="mb-2 font-display text-lg font-semibold text-ink">
-              Parking Policy and Vehicle Registration
+              We&apos;re fixing the parking — here&apos;s the one thing we need from you
             </h2>
             <p className="mb-3 text-[15px] leading-relaxed text-ink">
-              We are making a list of every vehicle parked at {active.name} — for every home, not
-              just a few. Some residents cannot find a space right now, and there are cars sitting
-              in spots that nobody can account for. Once we know which car belongs to which home,
-              we can deal with the ones that don&apos;t belong here and leave yours alone.
+              Several of you have told us you cannot find anywhere to park at your own home. You
+              were right to tell us, and we are sorry it has taken this long. We are fixing it
+              now.
+            </p>
+            <p className="mb-3 text-[15px] leading-relaxed text-ink">
+              <strong>
+                Please write your vehicles in the table below, sign at the bottom, and drop this
+                back at the office — or just call us at (720) 527-2596.
+              </strong>{" "}
+              Include every vehicle you park here: a second car, a work vehicle, a motorcycle. We
+              need the plate, the state, and the date the tag expires.
             </p>
             <p className="mb-5 text-[15px] leading-relaxed text-ink">
-              <strong>
-                Please write your vehicles below, sign at the bottom, and drop this back at the
-                office — or call us at (720) 527-2596.
-              </strong>{" "}
-              Include every vehicle you park here: a second car, a work vehicle, a motorcycle. The
-              license plate is the part we really need.
+              Right now there are cars in these lots that nobody can account for, taking spaces
+              from people who live here. We cannot have them removed, because from the outside we
+              have no way of telling a neglected car from yours. The moment we know which vehicle
+              belongs to which home, that problem goes away — we clear out what does not belong
+              and leave your car completely alone. That is all this is.
             </p>
 
             <table className="mb-5 w-full border-collapse text-sm">
@@ -257,7 +263,7 @@ export default async function ParkingNotice({
             </table>
 
             <h3 className="mb-1 font-display text-base font-semibold text-ink">
-              The parking policy, in writing, for every home
+              How parking works here from {formatDate(byDate)}
             </h3>
             <p className="mb-3 text-xs leading-relaxed text-ink-soft">
               Issued by the Landlord as a rule and regulation for the care and good order of the
@@ -310,6 +316,20 @@ export default async function ParkingNotice({
               </li>
             </ol>
 
+            <div className="mb-5 rounded border-2 border-pine/30 bg-pine/5 p-4 print:bg-transparent">
+              <p className="font-display text-base font-semibold text-ink">
+                If something here does not fit your situation, please call us
+              </p>
+              <p className="mt-1 text-sm leading-relaxed text-ink">
+                <strong>(720) 527-2596</strong>, any time before {formatDate(byDate)}. If your tag
+                has run out, if you are stuck waiting on the DMV or a title, if your household has
+                three drivers and genuinely needs three cars, if you are caring for someone who
+                needs to park close — tell us. We will work it out with you and put it in writing
+                so nobody bothers you about it again. We only ever act on the vehicles we have
+                heard nothing at all about.
+              </p>
+            </div>
+
             <div className="mb-5 border-t-2 border-ink pt-4">
               <p className="mb-3 text-sm leading-relaxed text-ink">
                 <strong>Please sign and return.</strong> Signing says you received this policy and
@@ -361,8 +381,8 @@ export default async function ParkingNotice({
                 don&apos;t have a portal login yet, call the office and we&apos;ll set one up.
               </p>
               <p className="mt-3">
-                Thank you — this is about getting everyone a place to park, not about singling
-                anyone out.
+                Thank you for bearing with us on this. Everybody at {active.name} should be able
+                to park at their own home, and after {formatDate(byDate)} they will be.
               </p>
               <p className="mt-3">38th Ave Properties · (720) 527-2596</p>
             </div>
