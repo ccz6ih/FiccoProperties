@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Button, Card } from "@/components/ui";
 import { createClient } from "@/lib/supabase/client";
-import { requestPasswordReset } from "@/app/login/actions";
+import { requestPasswordReset, signUpResident } from "@/app/login/actions";
 
 type Mode = "signin" | "signup" | "reset";
 
@@ -70,31 +70,32 @@ export function LoginForm({ next, units = [] }: { next: string; units?: SignupUn
       return;
     }
 
-    // sign up
-    const { data, error } = await supabase.auth.signUp({
+    // Sign up through our own server action rather than supabase.auth.signUp,
+    // which emails a confirmation link via Supabase's separately configured
+    // mail. When that link broke, residents received a message they could not
+    // act on and were simply locked out — the same failure that had already
+    // forced password resets off that path. The account is created against an
+    // address we already hold on a tenancy, so there is nothing to confirm.
+    const res = await signUpResident(
       email,
       password,
-      options: {
-        data: {
-          full_name: `${firstName.trim()} ${lastName.trim()}`.trim(),
-          phone: phone || undefined,
-          signup_unit_id: unitId || undefined,
-        },
-        emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}`,
-      },
-    });
-    if (error) {
-      setError(error.message);
+      `${firstName.trim()} ${lastName.trim()}`.trim() || null
+    );
+    if (!res.ok) {
+      setError(res.message ?? "Could not create your account.");
       setPending(false);
       return;
     }
-    if (data.session) {
-      window.location.assign(next);
-    } else {
-      setNotice("Check your email to confirm your account, then sign in.");
+
+    // Created and confirmed — sign them straight in, no email round trip.
+    const { error: signInError } = await supabase.auth.signInWithPassword({ email, password });
+    if (signInError) {
+      setNotice("Your account is ready — please sign in.");
       setMode("signin");
       setPending(false);
+      return;
     }
+    window.location.assign(next);
   }
 
   const title =
