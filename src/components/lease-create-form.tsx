@@ -47,7 +47,35 @@ export function LeaseCreateForm({
   const [includeGarage, setIncludeGarage] = useState(false);
   const [utilities, setUtilities] = useState<"standard" | "tenant" | "landlord">("standard");
   const [tenancyType, setTenancyType] = useState<"fixed" | "month_to_month">("fixed");
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
   const formRef = useRef<HTMLFormElement>(null);
+
+  /** The same day next year — the house standard is a twelve-month term. */
+  function oneYearOn(start: string): string {
+    const d = new Date(`${start}T00:00:00`);
+    if (isNaN(d.getTime())) return "";
+    d.setFullYear(d.getFullYear() + 1);
+    return d.toISOString().slice(0, 10);
+  }
+
+  // Setting the start date fills in a one-year end date, because that is what
+  // a lease here is unless someone deliberately says otherwise. Leaving it
+  // blank is what produced a lease that was neither fixed-term nor
+  // month-to-month and had to be unpicked afterwards.
+  function onStartChange(value: string) {
+    setStartDate(value);
+    if (value && (!endDate || endDate === oneYearOn(startDate))) {
+      setEndDate(oneYearOn(value));
+    }
+  }
+
+  const shortTerm =
+    tenancyType === "fixed" &&
+    !!startDate &&
+    !!endDate &&
+    endDate < oneYearOn(startDate);
+  const missingEnd = tenancyType === "fixed" && !!startDate && !endDate;
 
   // Warn if the generated/edited terms don't name the selected unit.
   const selectedUnit = units.find((u) => u.id === unitId);
@@ -172,12 +200,30 @@ export function LeaseCreateForm({
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="block space-y-1.5">
             <span className="text-sm font-medium text-ink">Start date</span>
-            <input type="date" name="start_date" className={inputClass} />
+            <input
+              type="date"
+              name="start_date"
+              value={startDate}
+              onChange={(e) => onStartChange(e.target.value)}
+              className={inputClass}
+            />
           </label>
           {tenancyType === "fixed" ? (
             <label className="block space-y-1.5">
-              <span className="text-sm font-medium text-ink">End date (optional)</span>
-              <input type="date" name="end_date" className={inputClass} />
+              <span className="text-sm font-medium text-ink">
+                End date <span className="text-terracotta-dark">*</span>
+              </span>
+              <input
+                type="date"
+                name="end_date"
+                required
+                value={endDate}
+                onChange={(e) => setEndDate(e.target.value)}
+                className={inputClass}
+              />
+              <span className="block text-xs text-ink-soft">
+                Filled in a year ahead automatically — change it only if you mean to.
+              </span>
             </label>
           ) : (
             <div className="block space-y-1.5">
@@ -188,6 +234,20 @@ export function LeaseCreateForm({
             </div>
           )}
         </div>
+
+        {missingEnd && (
+          <p className="rounded-xl border border-terracotta/40 bg-terracotta-soft px-4 py-2.5 text-sm text-terracotta-dark">
+            A fixed-term lease needs an end date. Without one the lease prints with a blank where
+            the term should be — it is not a month-to-month agreement. Pick month-to-month above if
+            that is what you actually mean.
+          </p>
+        )}
+        {shortTerm && (
+          <p className="rounded-xl border border-terracotta/40 bg-terracotta-soft px-4 py-2.5 text-sm text-terracotta-dark">
+            That is less than a twelve-month term. The standard here is a full year — change the
+            end date unless this one is deliberate.
+          </p>
+        )}
 
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="block space-y-1.5">

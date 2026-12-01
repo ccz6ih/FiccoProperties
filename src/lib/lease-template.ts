@@ -79,9 +79,15 @@ export function buildLeaseTerms(data: LeaseTemplateData): string {
   const rent = money(data.rentDollars);
   const deposit = money(data.depositDollars);
   const start = longDate(data.startDate);
-  const end = data.endDate
-    ? longDate(data.endDate)
-    : "month-to-month until terminated as provided below";
+  /**
+   * A fixed-term lease with no end date is an unfinished document, not a
+   * month-to-month one. It used to borrow the month-to-month wording to fill
+   * the gap, which produced a lease whose term line said month-to-month while
+   * its clauses — Holdover, "after the lease term is met" — still assumed a
+   * term. Villa Victoria 14 went out like that and read as neither thing.
+   * A visible blank is the honest output: it cannot be mistaken for a term.
+   */
+  const end = data.endDate ? longDate(data.endDate) : "________________";
   const addressLine = data.addressLine1
     ? [data.addressLine1, data.city, [data.state, data.postalCode].filter(Boolean).join(" ")]
         .filter(Boolean)
