@@ -215,6 +215,12 @@ export default async function ParkingRollUp({
           >
             Print the door notice →
           </Link>
+          <Link
+            href={`/admin/parking/slips?place=${active.slug}`}
+            className="mt-3 ml-5 inline-block text-sm font-medium text-pine hover:text-pine-dark"
+          >
+            Print windscreen slips →
+          </Link>
         </Card>
       )}
 
