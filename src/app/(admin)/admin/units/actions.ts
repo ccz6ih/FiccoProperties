@@ -9,11 +9,43 @@ import {
   sendResidentWelcome,
   emailLoginCredentials,
   sendOnboardingInvite,
+  resetPortalPassword,
 } from "@/lib/portal-invite";
 import { notifyOwnersOfNewTenant } from "@/lib/new-tenant-email";
 import { sendMoveInStatement } from "@/lib/portal-invite";
 import { prorateFirstMonth, moveInTotal } from "@/lib/prorate";
 import { sendNotification, notificationHtml } from "@/lib/email";
+
+/**
+ * Send (or re-send) a resident their sign-in details.
+ *
+ * An account can exist with nobody ever having been told how to get into it —
+ * created by an import, or by a path that didn't email. The resident then says
+ * "I can't log in", and there was no way to help them from any admin screen:
+ * resetPortalPassword had been written and never wired to a button.
+ *
+ * Sets a fresh temporary password and emails it, logged as portal_login so the
+ * send is visible in the email log rather than assumed.
+ */
+export async function sendPortalLogin(form: FormData): Promise<void> {
+  const { profile } = await requireProfile("/admin/units");
+  if (!isStaff(profile)) return;
+
+  const profileId = (form.get("profile_id") as string)?.trim();
+  const unitId = (form.get("unit_id") as string)?.trim();
+  if (!profileId) return;
+
+  const admin = createAdminClient() as unknown as SupabaseClient;
+  const { data: person } = await admin
+    .from("profiles")
+    .select("id, email, full_name")
+    .eq("id", profileId)
+    .maybeSingle<{ id: string; email: string | null; full_name: string | null }>();
+  if (!person?.email) return;
+
+  await resetPortalPassword(person.id, person.email, person.full_name);
+  if (unitId) revalidatePath(`/admin/units/${unitId}`);
+}
 
 /**
  * Link an existing resident account to a unit as a co-tenant (a second login for

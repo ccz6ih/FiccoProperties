@@ -26,6 +26,7 @@ import {
   deleteUnitCost,
   linkResidentAccount,
   unlinkResidentAccount,
+  sendPortalLogin,
   sendWelcomeOnboarding,
   announceNewTenant,
   clearNoticeToVacate,
@@ -146,10 +147,31 @@ export default async function UnitDetail({
   // Resident accounts linked to this unit (co-tenants who each have a login).
   const { data: occupants } = await db
     .from("unit_occupants")
-    .select("id, is_primary, profiles:profile_id(full_name, email)")
+    .select("id, is_primary, profile_id, profiles:profile_id(full_name, email)")
     .eq("unit_id", id)
     .order("is_primary", { ascending: false })
-    .returns<{ id: string; is_primary: boolean; profiles: { full_name: string | null; email: string | null } | null }[]>();
+    .returns<{
+      id: string;
+      is_primary: boolean;
+      profile_id: string;
+      profiles: { full_name: string | null; email: string | null } | null;
+    }[]>();
+
+  // Who has actually got in. An account can exist with nobody ever having been
+  // told its password, and from the office that looks identical to an account
+  // in use — right up until the resident says they cannot log in.
+  const neverSignedIn = new Set<string>();
+  try {
+    const { data: authList } = await createAdminClient().auth.admin.listUsers({
+      page: 1,
+      perPage: 1000,
+    });
+    for (const u of authList?.users ?? []) {
+      if (!u.last_sign_in_at) neverSignedIn.add(u.id);
+    }
+  } catch {
+    /* the badge is a nicety; the page must render without it */
+  }
 
   // Lease documents (private bucket) — sign each for viewing.
   const { data: leaseDocRows } = await db
@@ -690,16 +712,34 @@ export default async function UnitDetail({
                         )}
                       </div>
                       <div className="truncate text-xs text-ink-faint">{o.profiles?.email}</div>
+                      {neverSignedIn.has(o.profile_id) && (
+                        <div className="mt-0.5 text-[11px] font-medium text-terracotta-dark">
+                          Has never signed in — may never have been sent a password
+                        </div>
+                      )}
                     </div>
-                    {!o.is_primary && (
-                      <form action={unlinkResidentAccount}>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <form action={sendPortalLogin}>
                         <input type="hidden" name="unit_id" value={unit.id} />
-                        <input type="hidden" name="link_id" value={o.id} />
-                        <button className="text-xs text-ink-faint hover:text-terracotta-dark" title="Unlink">
-                          ✕
+                        <input type="hidden" name="profile_id" value={o.profile_id} />
+                        <button
+                          type="submit"
+                          className="rounded-lg border border-clay-deep px-2.5 py-1 text-xs font-medium text-ink-soft hover:bg-sand"
+                          title="Set a new temporary password and email it to them"
+                        >
+                          Send login
                         </button>
                       </form>
-                    )}
+                      {!o.is_primary && (
+                        <form action={unlinkResidentAccount}>
+                          <input type="hidden" name="unit_id" value={unit.id} />
+                          <input type="hidden" name="link_id" value={o.id} />
+                          <button className="text-xs text-ink-faint hover:text-terracotta-dark" title="Unlink">
+                            ✕
+                          </button>
+                        </form>
+                      )}
+                    </div>
                   </li>
                 ))}
               </ul>
