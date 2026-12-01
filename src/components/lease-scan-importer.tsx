@@ -85,9 +85,12 @@ export function LeaseScanImporter({
           backIndex,
           frontThumb: thumb,
           backThumb: backIndex === null ? null : backThumbs[backIndex],
-          // Scanned in unit order, so guess in unit order. Wrong guesses are
-          // one dropdown away; an empty dropdown on every row is 26 of them.
-          unitId: scopedUnits[i]?.id ?? "",
+          // Deliberately NOT guessed. Filling these in from row order once put
+          // 58 leases on the wrong homes: a stack that looks sorted rarely is,
+          // it had duplicates and reprints in it, and a pre-filled dropdown
+          // gets accepted rather than read. The thumbnail is right there — the
+          // unit number has to come off the page.
+          unitId: "",
           status: "",
         };
       });
@@ -128,7 +131,9 @@ export function LeaseScanImporter({
         );
 
         const unit = units.find((u) => u.id === pair.unitId);
-        const label = `Signed lease — ${unit?.label ?? "unit"}`;
+        // The source page goes in the label so a misfiling can be traced back
+        // to the page it came from rather than guessed at afterwards.
+        const label = `Signed lease — ${unit?.label ?? "unit"} (scan p${pair.frontIndex + 1})`;
         try {
           const file = await buildPdf(pair, label.replace(/[^\w -]/g, ""));
           const fd = new FormData();
@@ -250,9 +255,13 @@ export function LeaseScanImporter({
             2. Check each one, then upload
           </h2>
           <p className="mb-4 text-sm text-ink-soft">
-            Homes are guessed in order, on the assumption you scanned the stack sorted by unit.
-            Fix any that are wrong — the thumbnail is there so you can read the unit number off
-            the page.
+            Read the unit number off each thumbnail and pick its home. Nothing is pre-filled on
+            purpose — a stack that looks sorted usually isn&apos;t, and reprints and duplicates
+            sit in the middle of it. Anything left as &ldquo;skip&rdquo; is not uploaded.
+          </p>
+          <p className="mb-4 rounded-lg border border-clay bg-cream px-4 py-2 text-sm text-ink-soft">
+            {pairs.filter((p) => !p.unitId && p.status !== "done").length} of {pairs.length} still
+            need a home.
           </p>
 
           {duplicate > 0 && (
