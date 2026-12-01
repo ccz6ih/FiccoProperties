@@ -38,9 +38,18 @@ export async function signInLink(email: string, next: string): Promise<string> {
 export async function emailLoginCredentials(
   email: string,
   fullName: string | null,
-  tempPassword: string
+  tempPassword: string,
+  next: string = "/portal"
 ): Promise<void> {
   const greeting = fullName?.split(" ")[0] ?? "there";
+  // A one-click link first, password second.
+  //
+  // This email goes to the person who already could not get in, and it was
+  // asking them to type "38thAve-d21f64c6" correctly on a phone. Therese
+  // Hamburg spent an hour on it and gave up — her credentials were fine the
+  // whole time. The link does the typing for her; the password stays below as
+  // the fallback for a mail client that strips links.
+  const oneClick = await signInLink(email, next);
   await sendNotification({
     to: email,
     subject: "Your 38th Ave Properties resident portal login",
@@ -49,7 +58,7 @@ export async function emailLoginCredentials(
     // no way to tell us — which is exactly how Villa Victoria 16 lost six
     // weeks to a mistyped address.
     meta: { kind: "portal_login" },
-    html: `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:560px;color:#2c2622;font-size:15px;line-height:1.7"><div style="font-family:Georgia,serif;font-size:22px;font-weight:600;color:#2f5d50;margin-bottom:12px">Welcome to your resident portal, ${greeting}</div><p>Your portal is where you can review and sign your lease, pay rent, request maintenance, and message our team.</p><div style="background:#faf7f1;border:1px solid #e6dcc8;border-radius:12px;padding:16px;margin:18px 0"><p style="margin:0 0 8px;font-weight:600">How to sign in:</p><ol style="margin:0;padding-left:20px"><li style="margin-bottom:6px">Go to <a href="${BASE_URL}/login" style="color:#2f5d50;font-weight:600">38thaveproperties.com/login</a></li><li style="margin-bottom:6px">Email: <strong>${email}</strong></li><li style="margin-bottom:6px">Temporary password: <strong>${tempPassword}</strong></li></ol></div><p style="font-size:13px;color:#6f655a">Once you're in, you can set your own password from “Forgot password?” on the sign-in page, or just keep using this one. Reply to this email if you need a hand.</p><p style="margin-top:18px;color:#6f655a;font-size:14px">— The 38th Ave Properties team</p></div>`,
+    html: `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:560px;color:#2c2622;font-size:15px;line-height:1.7"><div style="font-family:Georgia,serif;font-size:22px;font-weight:600;color:#2f5d50;margin-bottom:12px">Welcome to your resident portal, ${greeting}</div><p>Your portal is where you can review and sign your lease, pay rent, request maintenance, and message our team.</p><p style="margin:22px 0"><a href="${oneClick}" style="display:inline-block;background:#2f5d50;color:#ffffff;text-decoration:none;font-size:16px;font-weight:600;padding:14px 28px;border-radius:8px">Tap here to go straight in →</a></p><p style="font-size:13px;color:#6f655a;margin:0 0 18px">No password needed — that button signs you in. It works on your phone.</p><div style="background:#faf7f1;border:1px solid #e6dcc8;border-radius:12px;padding:16px;margin:18px 0"><p style="margin:0 0 8px;font-weight:600">If the button doesn't work, sign in by hand:</p><ol style="margin:0;padding-left:20px"><li style="margin-bottom:6px">Go to <a href="${BASE_URL}/login" style="color:#2f5d50;font-weight:600">38thaveproperties.com/login</a></li><li style="margin-bottom:6px">Email: <strong>${email}</strong></li><li style="margin-bottom:6px">Temporary password: <strong>${tempPassword}</strong></li></ol><p style="margin:10px 0 0;font-size:13px;color:#6f655a">The password is case-sensitive — easiest to copy and paste it.</p></div><p style="font-size:13px;color:#6f655a">Stuck? Just reply to this email or call us on (720) 527-2596 and we'll sort it out — please don't spend ages on it.</p><p style="margin-top:18px;color:#6f655a;font-size:14px">— The 38th Ave Properties team</p></div>`,
   });
 }
 
