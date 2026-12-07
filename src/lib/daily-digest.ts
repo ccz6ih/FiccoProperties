@@ -382,7 +382,9 @@ export async function buildDailyDigest(
     attentionItems.push(li(`📄 Lease ends <strong>${end}</strong> — ${esc(homeOf(o.units))} (${esc(o.tenant_name ?? "tenant")}) has <strong>no renewal offer yet</strong>. CO needs 60-day notice for changes.`));
   }
   for (const v of vendors ?? []) attentionItems.push(li(`🛡 ${esc(v.name)}'s insurance (COI) has <strong>expired</strong> — get a fresh certificate before their next job.`, true));
-  if ((unmatched ?? []).length > 0) attentionItems.push(li(`👤 ${(unmatched ?? []).length} new signup${(unmatched ?? []).length === 1 ? "" : "s"} waiting to be matched to a unit`));
+  // Linked straight to the filter that lists them — this item used to name a
+  // count with nowhere to go, and the residents list had no view that showed it.
+  if ((unmatched ?? []).length > 0) attentionItems.push(li(`👤 ${(unmatched ?? []).length} new signup${(unmatched ?? []).length === 1 ? "" : "s"} waiting to be matched to a unit — <a href="${APP}/admin/residents?show=signup-claim" style="color:${PINE};font-weight:600">confirm their home</a>`));
 
   const html = `<div style="background:#f2ece0;margin:0;padding:24px 12px;font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
   <table role="presentation" width="100%" style="border-collapse:collapse"><tr><td align="center">

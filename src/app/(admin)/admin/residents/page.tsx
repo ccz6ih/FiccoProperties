@@ -124,13 +124,21 @@ export default async function AdminResidents({
   const pendingCount = all.filter((r) => r.isResident && !r.ackAt).length;
   // Resident accounts that didn't attach to a unit (signed up but unlinked).
   const noHomeCount = all.filter((r) => r.isResident && r.linked && !r.home).length;
+  // Signups still carrying an unconfirmed claim about which home they rent.
+  // This is what the daily digest counts, so it needs a filter of its own:
+  // "No home linked" misses anyone who HAS a home but whose claim names a
+  // different one — which is the case most worth a person looking at.
+  const claimCount = all.filter((r) => r.isResident && !!r.claimedHome).length;
   const pendingView = show === "rules-pending";
   const needsHomeView = show === "needs-home";
+  const claimView = show === "signup-claim";
   const rows = pendingView
     ? all.filter((r) => r.isResident && !r.ackAt)
     : needsHomeView
       ? all.filter((r) => r.isResident && r.linked && !r.home)
-      : all;
+      : claimView
+        ? all.filter((r) => r.isResident && !!r.claimedHome)
+        : all;
 
   return (
     <div className="mx-auto max-w-5xl">
@@ -140,12 +148,23 @@ export default async function AdminResidents({
       />
 
       <div className="mb-6 flex flex-wrap gap-2 text-sm">
-        <Filter active={!pendingView && !needsHomeView} href="/admin/residents" label={`Everyone (${all.length})`} />
+        <Filter
+          active={!pendingView && !needsHomeView && !claimView}
+          href="/admin/residents"
+          label={`Everyone (${all.length})`}
+        />
         {noHomeCount > 0 && (
           <Filter
             active={needsHomeView}
             href="/admin/residents?show=needs-home"
             label={`⚠ No home linked (${noHomeCount})`}
+          />
+        )}
+        {claimCount > 0 && (
+          <Filter
+            active={claimView}
+            href="/admin/residents?show=signup-claim"
+            label={`👤 Signup to confirm (${claimCount})`}
           />
         )}
         <Filter
@@ -230,14 +249,18 @@ export default async function AdminResidents({
               ? "Everyone's acknowledged 🎉"
               : needsHomeView
                 ? "Every account is linked to a home 🎉"
-                : "No one on file yet"
+                : claimView
+                  ? "No signups waiting to be confirmed 🎉"
+                  : "No one on file yet"
           }
           body={
             pendingView
               ? "Every resident with a portal account has acknowledged the house rules."
               : needsHomeView
                 ? "No accounts are missing a home — all good."
-                : "Tenants and staff will appear here as you add them."
+                : claimView
+                  ? "Every new signup has been matched to the home they named."
+                  : "Tenants and staff will appear here as you add them."
           }
         />
       )}
