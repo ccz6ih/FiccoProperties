@@ -85,6 +85,15 @@ function dollarsToCents(value: FormDataEntryValue | null): number | null {
   return d == null ? null : Math.round(d * 100);
 }
 
+/** Dollars for the unit log, so history reads "$1,400" not "140000". */
+function money(cents: number): string {
+  return (cents / 100).toLocaleString("en-US", {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: cents % 100 === 0 ? 0 : 2,
+  });
+}
+
 export type WelcomeState = { ok: boolean; error?: string; notice?: string };
 
 /**
@@ -155,6 +164,119 @@ export async function setUnitStatus(form: FormData) {
   revalidatePath("/admin/properties");
   revalidatePath("/admin/properties/[slug]", "page");
   revalidatePath("/admin");
+}
+
+export type RentInlineState = { ok: boolean; error?: string; notice?: string };
+
+/**
+ * Set a home's monthly price straight from the community roster.
+ *
+ * A home has two different prices and they are not interchangeable. An occupied
+ * home's price lives on the tenancy — it's what that resident pays, and it's
+ * what billing reads. A vacant home's price lives on the unit — it's the asking
+ * rent, and it is PUBLIC on the availability page the moment it's saved.
+ *
+ * Writing the wrong one of those silently does nothing useful, so the caller
+ * states which field it means and anything else is refused. The old figure is
+ * written to the unit's log either way, because a rent change is the kind of
+ * thing you want to be able to look up a year later.
+ */
+export async function setUnitRentInline(
+  _prev: RentInlineState,
+  form: FormData
+): Promise<RentInlineState> {
+  const { user, profile } = await requireProfile("/admin/properties");
+  if (!isStaff(profile)) return { ok: false, error: "Staff only." };
+
+  const id = str(form.get("id"));
+  const target = str(form.get("target"));
+  const slug = str(form.get("property_slug"));
+  if (!id) return { ok: false, error: "Which home?" };
+  if (target !== "asking" && target !== "tenancy") {
+    return { ok: false, error: "Unknown rent field." };
+  }
+
+  const raw = ((form.get("rent_dollars") as string) ?? "").replace(/[$,\s]/g, "");
+  if (!raw) return { ok: false, error: "Enter a rent." };
+  const dollars = Number(raw);
+  if (!Number.isFinite(dollars) || dollars < 0) {
+    return { ok: false, error: "Enter a valid rent." };
+  }
+  // A fat-fingered extra zero on a public asking price is worth catching here.
+  if (dollars > 20000) return { ok: false, error: "That looks too high — check it." };
+  const cents = Math.round(dollars * 100);
+
+  const supabase = await createClient();
+  const db = supabase as unknown as SupabaseClient;
+
+  if (target === "asking") {
+    const { data: before } = await db
+      .from("units")
+      .select("rent_cents")
+      .eq("id", id)
+      .maybeSingle<{ rent_cents: number | null }>();
+
+    const { data: after, error } = await db
+      .from("units")
+      .update({ rent_cents: cents })
+      .eq("id", id)
+      .select("id")
+      .maybeSingle<{ id: string }>();
+    if (error || !after) return { ok: false, error: "Could not save the rent." };
+
+    await db.from("unit_log_entries").insert({
+      unit_id: id,
+      kind: "tenancy",
+      body: `Asking rent set to ${money(cents)}${
+        before?.rent_cents != null && before.rent_cents !== cents
+          ? ` (was ${money(before.rent_cents)})`
+          : ""
+      }. Shows on the public availability page.`,
+      author_id: user.id,
+    });
+  } else {
+    const { data: before } = await db
+      .from("unit_occupancy")
+      .select("rent_cents")
+      .eq("unit_id", id)
+      .maybeSingle<{ rent_cents: number | null }>();
+
+    const { data: after, error } = await db
+      .from("unit_occupancy")
+      .update({ rent_cents: cents })
+      .eq("unit_id", id)
+      .select("unit_id")
+      .maybeSingle<{ unit_id: string }>();
+    // No tenancy row means there's nobody to charge — say so rather than
+    // reporting a save that changed nothing.
+    if (error) return { ok: false, error: "Could not save the rent." };
+    if (!after) {
+      return { ok: false, error: "No tenancy on this home yet — add the tenant first." };
+    }
+
+    await db.from("unit_log_entries").insert({
+      unit_id: id,
+      kind: "tenancy",
+      body: `Rent set to ${money(cents)}${
+        before?.rent_cents != null && before.rent_cents !== cents
+          ? ` (was ${money(before.rent_cents)})`
+          : ""
+      }.`,
+      author_id: user.id,
+    });
+  }
+
+  revalidatePath("/admin/properties");
+  if (slug) revalidatePath(`/admin/properties/${slug}`);
+  revalidatePath("/admin/properties/[slug]", "page");
+  revalidatePath(`/admin/units/${id}`);
+  revalidatePath("/admin/rents");
+  revalidatePath("/admin/rent-board");
+  revalidatePath("/admin/payments");
+  revalidatePath("/availability");
+  revalidatePath("/admin");
+
+  return { ok: true, notice: "Saved" };
 }
 
 /** One submit: update the unit and upsert its current tenancy (unit_occupancy). */

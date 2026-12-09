@@ -5,6 +5,7 @@ import { Card } from "@/components/ui";
 import { PageHeader, StatCard, EmptyState } from "@/components/dashboard-ui";
 import { PropertyWelcomeForm } from "@/components/property-welcome-form";
 import { UnitStatusControl } from "@/components/unit-status-control";
+import { UnitRentControl } from "@/components/unit-rent-control";
 import {
   UnitEditForm,
   type OccupancyValues,
@@ -129,6 +130,23 @@ export default async function PropertyDetail({
   // Spend per unit = contractor bills + petty-cash expenses tagged to the unit.
   const db = supabase as unknown as SupabaseClient;
   const unitIds = unitList.map((u) => u.id);
+
+  // An active lease's rent outranks the tenancy figure at billing time, so the
+  // roster has to know about it — otherwise the price cell would invite an edit
+  // that changes nothing.
+  const leaseRentByUnit = new Map<string, number>();
+  if (unitIds.length > 0) {
+    const { data: activeLeases } = await db
+      .from("leases")
+      .select("unit_id, rent_cents")
+      .eq("status", "active")
+      .in("unit_id", unitIds)
+      .returns<{ unit_id: string | null; rent_cents: number | null }[]>();
+    for (const l of activeLeases ?? []) {
+      if (l.unit_id && l.rent_cents) leaseRentByUnit.set(l.unit_id, l.rent_cents);
+    }
+  }
+
   const spendByUnit = new Map<string, number>();
   if (unitIds.length > 0) {
     const [{ data: costAgg }, { data: pettyAgg }] = await Promise.all([
@@ -281,8 +299,21 @@ export default async function PropertyDetail({
                     .join(" · ");
 
                   const occProfile = occ?.profiles ?? null;
-                  const rentCents = occ?.rent_cents ?? u.rent_cents;
                   const hasTerm = occ?.lease_start_date || occ?.lease_end_date;
+
+                  // Which price this home's cell edits. A vacant home is being
+                  // priced for the market even if last tenant's row lingers, so
+                  // status wins over the presence of a tenancy.
+                  const leaseRent = leaseRentByUnit.get(u.id) ?? null;
+                  const hasTenancy = !!(
+                    occ?.occupant_profile_id ||
+                    occ?.tenant_name ||
+                    occ?.tenant_email
+                  );
+                  const rentTarget: "asking" | "tenancy" =
+                    VACANT_STATUSES.has(u.status) || !hasTenancy ? "asking" : "tenancy";
+                  const rentCents =
+                    rentTarget === "asking" ? u.rent_cents : occ?.rent_cents ?? null;
 
                   return (
                     <tr key={u.id} className="align-top hover:bg-sand/30">
@@ -329,8 +360,28 @@ export default async function PropertyDetail({
                           <span className="text-ink-faint">Vacant</span>
                         )}
                       </td>
-                      <td className="px-5 py-3 text-ink-soft">
-                        {formatCents(rentCents)}
+                      <td className="px-5 py-3">
+                        {leaseRent != null ? (
+                          <div className="w-[7rem]">
+                            <div className="py-1.5 text-sm font-medium text-ink">
+                              {formatCents(leaseRent)}
+                            </div>
+                            <Link
+                              href="/admin/renewals"
+                              className="text-[11px] font-medium text-pine hover:text-pine-dark"
+                            >
+                              Lease · change at renewal
+                            </Link>
+                          </div>
+                        ) : (
+                          <UnitRentControl
+                            unitId={u.id}
+                            propertySlug={property.slug}
+                            rentCents={rentCents}
+                            target={rentTarget}
+                            listedPublicly={VACANT_STATUSES.has(u.status)}
+                          />
+                        )}
                       </td>
                       <td className="px-5 py-3 text-ink-soft">
                         {spendByUnit.has(u.id) ? (
