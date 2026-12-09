@@ -9,6 +9,13 @@ import { lateFeeCapCents } from "@/lib/late-fee";
 import { buildNotice } from "@/lib/notice-template";
 import { getLateHistory } from "@/lib/late-history";
 import { formatCents, formatDate } from "@/lib/format";
+import {
+  buildDemandForUnit,
+  unitsWithActiveDemand,
+  type UnitInfo,
+  type OccInfo,
+} from "@/lib/demand";
+import { todayDenver } from "@/lib/dates";
 
 export type LateFeeState = { ok: boolean; error?: string; notice?: string };
 
@@ -188,146 +195,6 @@ export async function addLateFee(
   return { ok: true, notice: "Late fee added." };
 }
 
-type UnitInfo = {
-  label: string;
-  properties: {
-    name: string | null;
-    address_line1: string | null;
-    city: string | null;
-    postal_code: string | null;
-  } | null;
-};
-type OccInfo = {
-  tenant_name: string | null;
-  occupant_profile_id: string | null;
-  rent_cents: number | null;
-  profiles: { full_name: string | null } | null;
-};
-
-/**
- * Assemble a 10-day Demand for Compliance draft-notice row for one unit's
- * overdue rent. Returns null when the unit has no past-due charges. Shared by
- * the single- and bulk-demand actions so both produce identical notices.
- */
-async function buildDemandForUnit(
-  db: SupabaseClient,
-  unitId: string,
-  createdBy: string,
-  now: Date
-) {
-  const todayIso = now.toISOString().slice(0, 10);
-
-  const [{ data: unit }, { data: occ }, { data: charges }, { data: demands }, lateHistory] =
-    await Promise.all([
-      db
-        .from("units")
-        .select("label, properties(name, address_line1, city, postal_code)")
-        .eq("id", unitId)
-        .maybeSingle<UnitInfo>(),
-      db
-        .from("unit_occupancy")
-        .select("tenant_name, occupant_profile_id, rent_cents, profiles:occupant_profile_id(full_name)")
-        .eq("unit_id", unitId)
-        .maybeSingle<OccInfo>(),
-      db
-        .from("charges")
-        .select("amount_cents, due_date, status, description")
-        .eq("unit_id", unitId)
-        .in("status", ["open", "past_due"])
-        .returns<{ amount_cents: number; due_date: string | null; status: string; description: string | null }[]>(),
-      // Demands already served here. A repeat offender should be reading their
-      // own record on the notice, not hearing "you've done this before" as an
-      // assertion they can shrug off.
-      db
-        .from("notices")
-        .select("served_at")
-        .eq("unit_id", unitId)
-        .eq("type", "pay_or_quit")
-        .not("served_at", "is", null)
-        .order("served_at", { ascending: true })
-        .returns<{ served_at: string | null }[]>(),
-      getLateHistory(db, unitId),
-    ]);
-
-  const servedDemands = (demands ?? []).filter((d) => d.served_at);
-  const demandDates = servedDemands
-    .map((d) => (d.served_at ? formatDate(d.served_at) : null))
-    .filter(Boolean)
-    .join("; ");
-
-  // RENT ONLY. Colorado (C.R.S. 38-12-105) bars eviction over late fees, so a
-  // pay-or-quit must be curable by paying the rent alone — fees stay on the
-  // account but never in the demand.
-  const overdue = (charges ?? []).filter(
-    (c) =>
-      c.due_date &&
-      c.due_date < todayIso &&
-      !(c.description ?? "").toLowerCase().includes("late fee")
-  );
-  if (overdue.length === 0) return null;
-
-  // Late fees still outstanding — shown on the notice as information so the
-  // tenant can see their whole balance, never added to what's demanded.
-  const lateFeeCents = (charges ?? [])
-    .filter((c) => (c.description ?? "").toLowerCase().includes("late fee"))
-    .reduce((s, c) => s + c.amount_cents, 0);
-
-  const pastDueCents = overdue.reduce((s, c) => s + c.amount_cents, 0);
-  const missedDates = overdue
-    .map((c) => (c.due_date ? formatDate(c.due_date) : null))
-    .filter(Boolean)
-    .join(", ");
-
-  const p = unit?.properties ?? null;
-  const homeLabel = [p?.name, unit?.label].filter(Boolean).join(" — ");
-  const fullAddress = [p?.address_line1, unit?.label].filter(Boolean).join(", ") || homeLabel;
-
-  const cure = new Date(now);
-  cure.setDate(cure.getDate() + 10);
-  const cureIso = cure.toISOString().slice(0, 10);
-
-  const { title, body } = buildNotice("pay_or_quit", {
-    tenantName: occ?.tenant_name ?? occ?.profiles?.full_name ?? "Resident",
-    homeLabel,
-    fullAddress,
-    city: p?.city,
-    county: "Jefferson",
-    amount: pastDueCents / 100,
-    lateFees: lateFeeCents / 100,
-    monthlyRent: (occ?.rent_cents ?? 0) / 100,
-    missedDates,
-    lateHistory,
-    demandCount: servedDemands.length,
-    demandDates,
-    cureBy: formatDate(cureIso),
-    today: formatDate(todayIso),
-  });
-
-  return {
-    resident_id: occ?.occupant_profile_id ?? null,
-    unit_id: unitId,
-    type: "pay_or_quit",
-    title,
-    body,
-    amount_cents: pastDueCents,
-    cure_by: cureIso,
-    status: "draft",
-    created_by: createdBy,
-  };
-}
-
-/** Units that already have an open (draft/served) pay-or-quit notice, so bulk
- *  runs don't create duplicates for the same delinquency cycle. */
-async function unitsWithActiveDemand(db: SupabaseClient): Promise<Set<string>> {
-  const { data } = await db
-    .from("notices")
-    .select("unit_id")
-    .eq("type", "pay_or_quit")
-    .in("status", ["draft", "served"])
-    .returns<{ unit_id: string | null }[]>();
-  return new Set((data ?? []).map((n) => n.unit_id).filter(Boolean) as string[]);
-}
-
 /**
  * Auto-fill a 10-day Demand for Compliance (pay-or-quit) for a unit's overdue
  * rent, then open it as a draft notice to review, print, and serve. Works for
@@ -343,12 +210,29 @@ export async function createDemandForUnit(form: FormData) {
   const supabase = await createClient();
   const db = supabase as unknown as SupabaseClient;
 
-  const row = await buildDemandForUnit(db, unitId, profile!.id, new Date());
-  if (!row) return;
+  // Don't open a second demand on a home that already has one. Two live
+  // demands with different cure dates is the kind of contradiction that loses
+  // a case — the bulk run has always guarded against it, this button didn't.
+  const active = await unitsWithActiveDemand(db);
+  if (active.has(unitId)) {
+    const { data: existing } = await db
+      .from("notices")
+      .select("id")
+      .eq("unit_id", unitId)
+      .eq("type", "pay_or_quit")
+      .in("status", ["draft", "served"])
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle<{ id: string }>();
+    if (existing) redirect(`/admin/notices/${existing.id}`);
+  }
+
+  const draft = await buildDemandForUnit(db, unitId, profile!.id, new Date());
+  if (!draft) return;
 
   const { data: notice, error } = await db
     .from("notices")
-    .insert(row)
+    .insert(draft.row)
     .select("id")
     .maybeSingle<{ id: string }>();
 
@@ -391,10 +275,12 @@ export async function rebuildDemandDraft(form: FormData) {
   if (notice.status !== "draft" || notice.served_at) return;
   if (notice.type !== "pay_or_quit" && notice.type !== "no_fault_late") return;
 
+  // The demand builder now hands back its working facts alongside the row, so
+  // unwrap it; the no-fault builder still returns a bare row.
   const row =
     notice.type === "no_fault_late"
       ? await buildNoFaultForUnit(db, notice.unit_id, profile!.id, new Date())
-      : await buildDemandForUnit(db, notice.unit_id, profile!.id, new Date());
+      : (await buildDemandForUnit(db, notice.unit_id, profile!.id, new Date()))?.row;
   // Nothing overdue any more — they paid, so the draft shouldn't be served.
   if (!row) {
     if (notice.type === "pay_or_quit") {
@@ -413,7 +299,10 @@ export async function rebuildDemandDraft(form: FormData) {
       // A no-fault termination demands nothing, so it carries no amount.
       ...("amount_cents" in row ? { amount_cents: row.amount_cents } : {}),
       cure_by: row.cure_by,
+      ...("cure_days" in row ? { cure_days: row.cure_days } : {}),
       rebuilt_at: new Date().toISOString(),
+      // Re-dated, so whatever was printed before is now out of date.
+      printed_at: null,
     })
     .eq("id", noticeId);
 
@@ -621,7 +510,7 @@ export async function createDemandsForAllOverdue() {
   const supabase = await createClient();
   const db = supabase as unknown as SupabaseClient;
   const now = new Date();
-  const todayIso = now.toISOString().slice(0, 10);
+  const todayIso = todayDenver(now);
 
   // Distinct units with a past-due charge.
   const { data: charges } = await db
@@ -642,7 +531,7 @@ export async function createDemandsForAllOverdue() {
   const built = await Promise.all(
     targets.map((u) => buildDemandForUnit(db, u, profile!.id, now))
   );
-  const rows = built.filter((r): r is NonNullable<typeof r> => r !== null);
+  const rows = built.filter((r) => r !== null).map((r) => r.row);
 
   if (rows.length > 0) {
     await db.from("notices").insert(rows);

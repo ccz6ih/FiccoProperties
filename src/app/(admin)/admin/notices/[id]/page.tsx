@@ -5,11 +5,13 @@ import { StatusPill } from "@/components/dashboard-ui";
 import { PrintButton } from "@/components/print-button";
 import { NoticeStatusControl } from "@/components/notice-status-control";
 import { NoticeEmailButton } from "@/components/notice-email-button";
-import { setNoticeServed } from "@/app/(admin)/admin/notices/actions";
+import { NoticeServeForm } from "@/components/notice-serve-form";
 import { rebuildDemandDraft, deleteNoticeDraft } from "@/app/(admin)/admin/delinquency/actions";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { NOTICE_LABELS, type NoticeType } from "@/lib/notice-template";
-import { formatCents, formatDate } from "@/lib/format";
+import { formatCents, formatDate, humanize } from "@/lib/format";
+import { cureDaysFor, isStatutoryService } from "@/lib/notice-rules";
+import { todayDenver, daysBetweenIso } from "@/lib/dates";
 import { createClient } from "@/lib/supabase/server";
 
 type NoticeRow = {
@@ -23,6 +25,10 @@ type NoticeRow = {
   served_at: string | null;
   served_method: string | null;
   served_email: string | null;
+  printed_at: string | null;
+  cure_days: number | null;
+  copy_emailed_at: string | null;
+  copy_emailed_to: string | null;
   status: string;
   created_at: string;
   rebuilt_at: string | null;
@@ -39,17 +45,6 @@ type NoticeRow = {
   } | null;
 };
 
-const inputClass =
-  "w-full rounded-xl border border-clay-deep bg-white/80 px-4 py-2.5 text-sm text-ink placeholder:text-ink-faint focus:border-pine focus:outline-none focus:ring-2 focus:ring-pine/30";
-
-const SERVED_METHODS: Array<{ value: string; label: string }> = [
-  { value: "posted", label: "Posted on door" },
-  { value: "mailed", label: "Mailed" },
-  { value: "hand", label: "Hand delivered" },
-  { value: "email", label: "Email" },
-  { value: "portal", label: "Resident portal" },
-];
-
 export default async function NoticeDetail({
   params,
 }: {
@@ -61,7 +56,7 @@ export default async function NoticeDetail({
   const { data: notice } = await supabase
     .from("notices")
     .select(
-      "id, type, title, body, unit_id, amount_cents, cure_by, served_at, served_method, served_email, status, created_at, rebuilt_at, profiles:resident_id(full_name, email), units(label, properties(name, address_line1, city, state, postal_code))"
+      "id, type, title, body, unit_id, amount_cents, cure_by, served_at, served_method, served_email, printed_at, cure_days, copy_emailed_at, copy_emailed_to, status, created_at, rebuilt_at, profiles:resident_id(full_name, email), units(label, properties(name, address_line1, city, state, postal_code))"
     )
     .eq("id", id)
     .maybeSingle()
@@ -113,35 +108,63 @@ export default async function NoticeDetail({
 
   const noticeDate = formatDate(notice.created_at);
   const typeLabel = NOTICE_LABELS[notice.type as NoticeType] ?? notice.type;
-  const today = new Date().toISOString().slice(0, 10);
+  // Mountain Time: on a UTC server the plain ISO date rolls over at 5pm and
+  // would date a legal document tomorrow.
+  const today = todayDenver();
   // "Rebuilt today" is the reassurance that the button did something, even
   // when the regenerated figures came back the same.
   const rebuiltOn = notice.rebuilt_at ? notice.rebuilt_at.slice(0, 10) : null;
   const isCurrent = rebuiltOn === today;
   const rebuiltLabel = isCurrent ? "today" : rebuiltOn ? formatDate(rebuiltOn) : "";
 
-  // The cure date is baked in when the draft is written. Serve it two days
-  // later and the tenant gets two days fewer than the statute requires — a
-  // short notice is defective and loses the case, so check before it goes out.
-  const MIN_DAYS: Record<string, number> = {
-    pay_or_quit: 10,
-    lease_violation: 10,
-    terminate_substantial: 3,
-    terminate_repeat: 10,
-    terminate_nonrenewal: 21,
-    no_fault_late: 90,
-  };
-  const minDays = MIN_DAYS[notice.type] ?? null;
+  // The deadline is fixed when the paper is printed. Serve it two days later
+  // and the tenant gets two days fewer than the statute requires — a short
+  // notice is defective, so check before it goes out. Recording service now
+  // refuses outright; this is the earlier warning.
+  const minDays = cureDaysFor(notice.type, notice.cure_days);
   const asOf = notice.served_at ?? today;
-  const daysGiven =
-    notice.cure_by
-      ? Math.round(
-          (new Date(`${notice.cure_by}T00:00:00`).getTime() -
-            new Date(`${asOf}T00:00:00`).getTime()) /
-            86_400_000
-        )
-      : null;
+  const daysGiven = notice.cure_by ? daysBetweenIso(asOf, notice.cure_by) : null;
   const shortNotice = minDays != null && daysGiven != null && daysGiven < minDays;
+
+  // What has actually happened to this piece of paper, in order.
+  const isDemand = notice.type === "pay_or_quit";
+  const steps: Array<{ label: string; done: boolean; detail: string }> = [
+    {
+      label: "Written",
+      done: true,
+      detail: `${formatDate(notice.created_at)}${
+        notice.rebuilt_at ? ` · rebuilt ${formatDate(notice.rebuilt_at)}` : ""
+      }`,
+    },
+    {
+      label: "Official form printed",
+      done: !!notice.printed_at,
+      detail: notice.printed_at
+        ? `${formatDate(notice.printed_at)}${
+            notice.cure_by ? ` · deadline ${formatDate(notice.cure_by)}` : ""
+          }`
+        : "Not yet — print it below, then post it",
+    },
+    {
+      label: "Served",
+      done: !!notice.served_at,
+      detail: notice.served_at
+        ? `${formatDate(notice.served_at)}${
+            notice.served_method ? ` · ${humanize(notice.served_method)}` : ""
+          }${isStatutoryService(notice.served_method) ? "" : " — not service on its own"}`
+        : "Not yet — this is the step that starts the clock",
+    },
+    {
+      label: "Copy emailed",
+      done: !!(notice.copy_emailed_at || notice.served_email),
+      detail:
+        notice.served_email
+          ? `With service, to ${notice.served_email}`
+          : notice.copy_emailed_at
+            ? `${formatDate(notice.copy_emailed_at)} to ${notice.copy_emailed_to ?? "—"} (courtesy only)`
+            : "Optional — a courtesy, never service",
+    },
+  ];
 
   return (
     <main className="min-h-dvh bg-cream py-10 print:bg-white print:py-0">
@@ -170,6 +193,61 @@ export default async function NoticeDetail({
             <PrintButton />
           </div>
         </div>
+
+        {/* Where this notice has got to. Printing, emailing a copy and serving
+            are three different things, and until they were shown apart it was
+            impossible to answer "what did I already do with this one?". */}
+        <Card className="mb-5 p-6 print:hidden">
+          <h2 className="font-display text-lg font-semibold text-ink">
+            Where this one has got to
+          </h2>
+          <ol className="mt-4 space-y-3">
+            {steps.map((s) => (
+              <li key={s.label} className="flex items-start gap-3">
+                <span
+                  className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${
+                    s.done ? "bg-pine text-cream" : "border border-clay-deep bg-white text-ink-faint"
+                  }`}
+                  aria-hidden
+                >
+                  {s.done ? "✓" : ""}
+                </span>
+                <div className="min-w-0">
+                  <div className={`text-sm font-medium ${s.done ? "text-ink" : "text-ink-faint"}`}>
+                    {s.label}
+                  </div>
+                  <div className="text-xs text-ink-faint">{s.detail}</div>
+                </div>
+              </li>
+            ))}
+          </ol>
+
+          {isDemand && (
+            <div className="mt-5 border-t border-clay pt-4">
+              <div className="flex flex-wrap items-center gap-3">
+                <a
+                  href={`/admin/notices/${notice.id}/form`}
+                  target="_blank"
+                  rel="noopener"
+                  className="inline-flex h-10 items-center rounded-full bg-pine px-5 text-sm font-medium text-cream transition-colors hover:bg-pine-dark"
+                >
+                  {notice.printed_at ? "Print the official form again" : "Print the official form →"}
+                </a>
+                <span className="text-xs text-ink-faint">
+                  Colorado JDF 99A — this is the page you post on the door.
+                </span>
+              </div>
+              {!notice.served_at && (
+                <p className="mt-3 text-xs text-ink-soft">
+                  Opening it re-dates the demand from today and gives them the full{" "}
+                  {minDays ?? 10} days, so print it on the day you&apos;re going to serve it.
+                  Sign it, post it or hand it over, then record that below — the deadline
+                  only starts running once it&apos;s served.
+                </p>
+              )}
+            </div>
+          )}
+        </Card>
 
         {/* A draft's text is frozen at creation, so it goes stale when a
             payment lands or a fee is added. Offer a rebuild before serving —
@@ -330,63 +408,26 @@ export default async function NoticeDetail({
               <div className="space-y-1 text-sm">
                 <p className="text-ink-soft">
                   Served {formatDate(notice.served_at)}
-                  {notice.served_method ? ` · ${notice.served_method}` : ""}. You
+                  {notice.served_method ? ` · ${humanize(notice.served_method)}` : ""}. You
                   can re-record below to correct it.
                 </p>
-                {notice.served_email ? (
-                  <p className="text-pine">
-                    ✓ Emailed a copy to {notice.served_email}
-                  </p>
-                ) : (
-                  <p className="text-ink-faint">
-                    No email on file for this tenant — it wasn&apos;t emailed
-                    (it&apos;s still posted in their portal).
-                  </p>
+                {notice.served_email && (
+                  <p className="text-pine">✓ Emailed a copy to {notice.served_email}</p>
                 )}
               </div>
             ) : (
               <p className="text-sm text-ink-soft">
-                Mark when and how this notice was delivered. This sets the status
-                to “served” and emails a copy to the tenant if we have their
-                email.
+                Record this <em>after</em> you&apos;ve posted or handed over the printed
+                form. It starts the {minDays ?? 10}-day clock, sets the status to
+                “served”, and emails the tenant a copy if we have an address.
               </p>
             )}
-            <form action={setNoticeServed} className="grid gap-4 sm:grid-cols-3">
-              <input type="hidden" name="id" value={notice.id} />
-              <label className="block space-y-1.5">
-                <span className="text-sm font-medium text-ink">Served date</span>
-                <input
-                  type="date"
-                  name="served_at"
-                  required
-                  defaultValue={notice.served_at ?? today}
-                  className={inputClass}
-                />
-              </label>
-              <label className="block space-y-1.5">
-                <span className="text-sm font-medium text-ink">Method</span>
-                <select
-                  name="served_method"
-                  required
-                  defaultValue={notice.served_method ?? "posted"}
-                  className={inputClass}
-                >
-                  {SERVED_METHODS.map((m) => (
-                    <option key={m.value} value={m.value}>
-                      {m.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <div className="flex items-end">
-                <button
-                  type="submit"
-                  className="inline-flex h-10 items-center rounded-full bg-pine px-5 text-sm font-medium text-cream transition-colors hover:bg-pine-dark"
-                >
-                  Record service
-                </button>
-              </div>
-            </form>
+            <NoticeServeForm
+              id={notice.id}
+              servedAt={notice.served_at}
+              servedMethod={notice.served_method}
+              today={today}
+            />
           </Card>
 
           <Card className="flex flex-wrap items-center justify-between gap-4 p-6">

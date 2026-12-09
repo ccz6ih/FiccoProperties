@@ -116,6 +116,7 @@ export async function getFollowUps(db: SupabaseClient): Promise<FollowUp[]> {
         kind: "Notice",
         urgency: "overdue",
         title: `${homeLabel(n.units)} — cure date passed ${daysBetween(n.cure_by, now)} days ago`,
+
         detail: settled
           ? "They owe nothing now, so this was almost certainly paid. It's still on the books as served."
           : `${usd(owed)} is still outstanding. The cure window has closed.`,
@@ -131,6 +132,53 @@ export async function getFollowUps(db: SupabaseClient): Promise<FollowUp[]> {
               },
             }
           : {}),
+      });
+    }
+  } catch {
+    /* a missing column shouldn't cost the whole list */
+  }
+
+  // 1b. Demands written and never served. The blind spot that made this whole
+  //     list necessary in the first place: the loop above only looks at
+  //     notices already marked 'served', so a draft nobody posted was invisible
+  //     for ever — and a demand sitting in a drawer does nothing except go out
+  //     of date. Eleven of them had piled up before anyone noticed.
+  try {
+    const { data: drafts } = await db
+      .from("notices")
+      .select("id, type, cure_by, created_at, printed_at, unit_id, units:unit_id(label, properties(name))")
+      .eq("status", "draft")
+      .is("served_at", null)
+      .returns<
+        {
+          id: string;
+          type: string;
+          cure_by: string | null;
+          created_at: string;
+          printed_at: string | null;
+          unit_id: string | null;
+          units: { label: string; properties: { name: string | null } | null } | null;
+        }[]
+      >();
+
+    for (const d of drafts ?? []) {
+      const age = daysBetween(d.created_at.slice(0, 10), now);
+      // Give today's batch a day's grace before nagging about it.
+      if (age < 1) continue;
+      const stale = !!d.cure_by && d.cure_by <= now;
+      out.push({
+        id: `notice-draft-${d.id}`,
+        kind: "Notice",
+        urgency: stale || age >= 3 ? "overdue" : "soon",
+        title: `${homeLabel(d.units)} — demand written ${age} day${age === 1 ? "" : "s"} ago, never served`,
+        detail: stale
+          ? `Its deadline (${d.cure_by}) has already passed, so this one is waste paper. Print a fresh copy — the new deadline is counted from the day you print it.`
+          : d.printed_at
+            ? "Printed but not recorded as served. If it went on the door, record that so the clock starts."
+            : "Nothing has gone out yet. Print the official form and post it, then record service.",
+        action: stale ? "Print a fresh one" : "Print and serve it",
+        href: `/admin/notices/${d.id}`,
+        onDate: d.created_at.slice(0, 10),
       });
     }
   } catch {

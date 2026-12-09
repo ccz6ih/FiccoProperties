@@ -8,6 +8,9 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { requireProfile, isStaff } from "@/lib/auth";
 import { sendNotification, esc } from "@/lib/email";
 import { getUnitRecipients } from "@/lib/unit-recipients";
+import { cureDaysFor, isStatutoryService } from "@/lib/notice-rules";
+import { todayDenver, addDaysIso, daysBetweenIso } from "@/lib/dates";
+import { formatDate } from "@/lib/format";
 
 const NOTICE_TYPES = [
   "late_rent",
@@ -78,19 +81,70 @@ export async function createNotice(form: FormData) {
   redirect(`/admin/notices/${notice.id}`);
 }
 
-/** Record service: stamps served_at + served_method and sets status 'served'. */
-export async function setNoticeServed(form: FormData) {
+export type ServeState = { ok: boolean; error?: string; notice?: string };
+
+/**
+ * Record service: stamps served_at + served_method and sets status 'served'.
+ *
+ * Refuses a notice whose printed deadline falls short of the statutory period
+ * counted from the day of service. That combination — a draft dated weeks ago,
+ * served today — was the easiest way to lose a case here: the tenant's answer
+ * form carries a pre-printed box for "I was not given the correct cure period",
+ * and the paper itself is the evidence. Better to be stopped at the desk than
+ * at the hearing.
+ */
+export async function setNoticeServed(
+  _prev: ServeState,
+  form: FormData
+): Promise<ServeState> {
   const { profile } = await requireProfile("/admin/notices");
-  if (!isStaff(profile)) return;
+  if (!isStaff(profile)) return { ok: false, error: "Staff only." };
 
   const id = (form.get("id") as string)?.trim();
   const served_at = (form.get("served_at") as string)?.trim();
   const served_method = (form.get("served_method") as string)?.trim();
-  if (!id || !served_at || !served_method || !SERVED_METHODS.includes(served_method))
-    return;
+  if (!id) return { ok: false, error: "Missing notice." };
+  if (!served_at || !/^\d{4}-\d{2}-\d{2}$/.test(served_at)) {
+    return { ok: false, error: "When was it served?" };
+  }
+  if (!served_method || !SERVED_METHODS.includes(served_method)) {
+    return { ok: false, error: "How was it served?" };
+  }
+  if (served_at > todayDenver()) {
+    return { ok: false, error: "That date is in the future." };
+  }
 
   const supabase = await createClient();
   const db = loose(supabase);
+
+  const { data: current } = await db
+    .from("notices")
+    .select("type, cure_by, cure_days")
+    .eq("id", id)
+    .maybeSingle<{ type: string; cure_by: string | null; cure_days: number | null }>();
+  if (!current) return { ok: false, error: "Notice not found." };
+
+  const days = cureDaysFor(current.type, current.cure_days);
+  if (days != null) {
+    if (!current.cure_by) {
+      return {
+        ok: false,
+        error: "This notice has no deadline on it. Rebuild it before serving.",
+      };
+    }
+    const earliest = addDaysIso(served_at, days);
+    if (current.cure_by < earliest) {
+      const gave = daysBetweenIso(served_at, current.cure_by);
+      return {
+        ok: false,
+        error:
+          `The paper says ${formatDate(current.cure_by)}, which is only ${gave} day` +
+          `${gave === 1 ? "" : "s"} from ${formatDate(served_at)} — it has to be ${days}. ` +
+          `Print a fresh copy (its deadline will be ${formatDate(earliest)}) and serve that one.`,
+      };
+    }
+  }
+
   await db
     .from("notices")
     .update({ served_at, served_method, status: "served" })
@@ -148,6 +202,18 @@ export async function setNoticeServed(form: FormData) {
   revalidatePath("/admin/notices");
   revalidatePath(`/admin/notices/${id}`);
   revalidatePath("/portal/notices");
+  revalidatePath("/admin");
+
+  const how = isStatutoryService(served_method)
+    ? ""
+    : " Note: that method isn't service on its own in Colorado — post it on the door or hand it over too.";
+  return {
+    ok: true,
+    notice:
+      `Served ${formatDate(served_at)}.` +
+      (emailedTo ? ` A copy went to ${emailedTo}.` : "") +
+      how,
+  };
 }
 
 export type EmailNoticeState = { ok: boolean; error?: string; notice?: string };
@@ -198,9 +264,18 @@ export async function emailNotice(
   });
   if (!sent) return { ok: false, error: "Could not send. Please try again." };
 
-  await admin.from("notices").update({ served_email: email }).eq("id", id);
+  // A courtesy copy is NOT service. It gets its own fields — writing it to
+  // served_email was why a draft could look served when nothing had been.
+  await admin
+    .from("notices")
+    .update({ copy_emailed_to: email, copy_emailed_at: new Date().toISOString() })
+    .eq("id", id);
+  revalidatePath("/admin/notices");
   revalidatePath(`/admin/notices/${id}`);
-  return { ok: true, notice: `Emailed to ${email}` };
+  return {
+    ok: true,
+    notice: `Copy emailed to ${email}. This is not service — post or hand it over, then record that below.`,
+  };
 }
 
 /** Update a notice's status (cured / expired / withdrawn / etc.). */
