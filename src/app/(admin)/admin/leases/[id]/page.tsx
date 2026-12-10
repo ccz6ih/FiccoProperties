@@ -9,7 +9,12 @@ import { LeaseSignersCard } from "@/components/lease-signers-card";
 import { ActionFeedbackButton } from "@/components/action-feedback-button";
 import { formatCents, formatDate } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
-import { getLeaseSigners, ensurePrimarySigner } from "@/lib/lease-signers";
+import {
+  getLeaseSigners,
+  ensurePrimarySigner,
+  outstandingSigners,
+  signerNames,
+} from "@/lib/lease-signers";
 import {
   sendForSignature,
   endLease,
@@ -69,6 +74,14 @@ export default async function LeaseDetailPage({
   const residentId = lease.resident_id ?? null;
   if (residentId) await ensurePrimarySigner(db, id, residentId);
   const signerRows = await getLeaseSigners(db, id);
+
+  // The Actions panel used to name only the primary tenant, so a two-name lease
+  // looked like a one-name lease and you couldn't tell who the button would
+  // actually write to. Name everyone it will send to, and everyone it can't.
+  const waitingOn = outstandingSigners(signerRows);
+  const signedAlready = signerRows.filter((s) => !!s.signed_at);
+  const waitingOnNames = signerNames(waitingOn) || "the resident";
+  const noEmailNames = signerNames(waitingOn.filter((s) => !s.profiles?.email?.trim()));
   const { data: events } = await db
     .from("lease_events")
     .select("id, type, note, created_at, actor_id, profiles(full_name)")
@@ -89,7 +102,7 @@ export default async function LeaseDetailPage({
     <div className="mx-auto max-w-4xl">
       <PageHeader
         title="Lease"
-        subtitle={`${lease.profiles?.full_name ?? "Resident"} · ${lease.units?.properties?.name ?? ""} ${lease.units?.label ?? ""}`}
+        subtitle={`${signerNames(signerRows) || lease.profiles?.full_name || "Resident"} · ${lease.units?.properties?.name ?? ""} ${lease.units?.label ?? ""}`}
         action={
           <Link href="/admin/leases" className="text-sm text-pine hover:underline">
             ← Back to leases
@@ -210,17 +223,38 @@ export default async function LeaseDetailPage({
               {lease.status === "pending_signature" && (
                 <div className="space-y-2">
                   <p className="rounded-xl border border-clay bg-cream px-4 py-2.5 text-sm text-ink-soft">
-                    Awaiting the resident&apos;s signature. We email them a sign link
-                    each time you send.
+                    {waitingOn.length > 0 ? (
+                      <>
+                        Waiting on <strong>{waitingOnNames}</strong> to sign
+                        {signedAlready.length > 0 && (
+                          <>
+                            {" "}
+                            — {signerNames(signedAlready)}{" "}
+                            {signedAlready.length === 1 ? "has" : "have"} signed
+                          </>
+                        )}
+                        . The lease only becomes active once everyone has signed.
+                      </>
+                    ) : (
+                      <>Everyone named on this lease has signed.</>
+                    )}
                   </p>
-                  <ActionFeedbackButton
-                    action={sendForSignature}
-                    hidden={<input type="hidden" name="id" value={lease.id} />}
-                    label={`Resend sign link to ${lease.profiles?.email ?? "resident"}`}
-                    successLabel="Sign link sent"
-                    sendingLabel="Sending…"
-                    variant="outline"
-                  />
+                  {waitingOn.length > 0 && (
+                    <ActionFeedbackButton
+                      action={sendForSignature}
+                      hidden={<input type="hidden" name="id" value={lease.id} />}
+                      label={`Send sign link to ${waitingOnNames}`}
+                      successLabel="Sign link sent"
+                      sendingLabel="Sending…"
+                      variant="outline"
+                    />
+                  )}
+                  {noEmailNames && (
+                    <p className="rounded-xl border border-terracotta/40 bg-terracotta-soft px-4 py-2.5 text-sm text-terracotta-dark">
+                      No email on file for <strong>{noEmailNames}</strong> — they can
+                      only sign on paper until you add one.
+                    </p>
+                  )}
                 </div>
               )}
 

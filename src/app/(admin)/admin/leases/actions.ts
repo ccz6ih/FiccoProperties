@@ -5,9 +5,9 @@ import { redirect } from "next/navigation";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { sendNotification } from "@/lib/email";
 import { prorateFirstMonth } from "@/lib/prorate";
-import { getLeaseSigners, ensurePrimarySigner } from "@/lib/lease-signers";
+import { ensurePrimarySigner } from "@/lib/lease-signers";
+import { emailSignatureRequests } from "@/lib/lease-sign-requests";
 import type { EmailActionState } from "@/lib/action-state";
 
 export type LeaseFormState = { ok: boolean; error?: string };
@@ -115,15 +115,14 @@ export async function createLease(
 type LeaseForSend = {
   status: string;
   resident_id: string;
-  profiles: { full_name: string | null; email: string | null } | null;
-  units: { label: string; properties: { name: string | null } | null } | null;
 };
 
 /**
- * Move a draft lease to pending_signature AND email the resident to sign.
- * Re-runnable as a "resend". If the resident has never logged in, it sets a
- * temporary password and includes their email + password sign-in details so
- * they can get in reliably (standard login sets the SSR cookie session).
+ * Move a draft lease to pending_signature AND email EVERYONE named on it to
+ * sign — not just the primary tenant. Re-runnable as a "resend"; anyone who has
+ * already signed is skipped rather than chased again. If a signer has never
+ * logged in, they get a temporary password in the email so they can get in
+ * (standard login sets the SSR cookie session).
  */
 export async function sendForSignature(
   _prev: EmailActionState,
@@ -140,7 +139,7 @@ export async function sendForSignature(
 
   const { data: lease } = await db
     .from("leases")
-    .select("status, resident_id, profiles(full_name, email), units(label, properties(name))")
+    .select("status, resident_id")
     .eq("id", id)
     .maybeSingle<LeaseForSend>();
 
@@ -158,63 +157,20 @@ export async function sendForSignature(
   // Everyone named on the lease gets their own request. A two-tenant household
   // where only the primary is asked is how you end up with half a lease.
   if (lease?.resident_id) await ensurePrimarySigner(db, id, lease.resident_id);
-  const signers = await getLeaseSigners(db, id);
-  const home = lease?.units?.properties?.name
-    ? `${lease.units.properties.name} — ${lease.units.label}`
-    : "your home";
-
-  const sentTo: string[] = [];
-  const noEmail: string[] = [];
-
-  for (const signer of signers) {
-    if (signer.signed_at) continue; // already done, don't nag them
-    const email = signer.profiles?.email?.trim();
-    if (!email) {
-      noEmail.push(signer.profiles?.full_name ?? "a tenant");
-      continue;
-    }
-    const greeting = signer.profiles?.full_name?.split(" ")[0] ?? "there";
-
-    // If they've never signed in, set a temp password so they can get in.
-    let howTo = `<p style="font-size:14px">Sign in to your resident portal at <a href="https://38thaveproperties.com/login" style="color:#2f5d50;font-weight:600">38thaveproperties.com/login</a> (use “Forgot password?” if you need to), then open the <strong>Lease</strong> page to review and e-sign.</p>`;
-    try {
-      const admin = createAdminClient();
-      const { data: u } = await admin.auth.admin.getUserById(signer.profile_id);
-      if (u?.user && !u.user.last_sign_in_at) {
-        const tempPassword = `38thAve-${crypto.randomUUID().slice(0, 8)}`;
-        await admin.auth.admin.updateUserById(signer.profile_id, {
-          password: tempPassword,
-          email_confirm: true,
-        });
-        howTo = `<div style="background:#faf7f1;border:1px solid #e6dcc8;border-radius:12px;padding:16px;margin:14px 0"><p style="margin:0 0 8px;font-weight:600">How to review &amp; sign:</p><ol style="margin:0;padding-left:20px"><li style="margin-bottom:6px">Go to <a href="https://38thaveproperties.com/login" style="color:#2f5d50;font-weight:600">38thaveproperties.com/login</a></li><li style="margin-bottom:6px">Email: <strong>${email}</strong></li><li style="margin-bottom:6px">Temporary password: <strong>${tempPassword}</strong></li><li>Open the <strong>Lease</strong> page and e-sign</li></ol></div>`;
-      }
-    } catch {
-      // keep the generic sign-in instructions
-    }
-
-    const others = signers.filter((s) => s.profile_id !== signer.profile_id);
-    const bothNote =
-      others.length > 0
-        ? `<p style="font-size:14px">This lease names ${others
-            .map((o) => `<strong>${o.profiles?.full_name ?? "another tenant"}</strong>`)
-            .join(" and ")} as well. Each of you signs separately from your own login, and the lease takes effect once everyone has signed.</p>`
-        : "";
-
-    await sendNotification({
-      to: email,
-      subject: `Action needed: sign your lease for ${home}`,
-      html: `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:560px;color:#2c2622;font-size:15px;line-height:1.7"><div style="font-family:Georgia,serif;font-size:22px;font-weight:600;color:#2f5d50;margin-bottom:12px">Your lease is ready to sign, ${greeting}</div><p>Your lease for <strong>${home}</strong> is ready for your review and electronic signature.</p>${bothNote}${howTo}<p style="margin-top:18px;color:#6f655a;font-size:14px">— The 38th Ave Properties team</p></div>`,
-      meta: { kind: "lease_sign_request", refType: "lease", refId: id },
-    });
-    sentTo.push(email);
-  }
+  const { sentTo, noEmail, alreadySigned } = await emailSignatureRequests(db, id);
 
   revalidatePath(`/admin/leases/${id}`);
   revalidatePath("/admin/leases");
   revalidatePath("/portal/lease");
 
   if (sentTo.length === 0) {
-    return { ok: true, error: "Nobody on this lease has an email address, so nothing was sent." };
+    return {
+      ok: true,
+      error:
+        noEmail.length > 0
+          ? `No email on file for ${noEmail.join(", ")}, so nothing was sent — they'll have to sign on paper.`
+          : `Everyone on this lease has already signed (${alreadySigned.join(", ")}), so nothing was sent.`,
+    };
   }
   return {
     ok: true,

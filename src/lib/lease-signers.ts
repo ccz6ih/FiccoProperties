@@ -39,7 +39,7 @@ export function outstandingSigners(signers: LeaseSigner[]): LeaseSigner[] {
   return signers.filter((s) => !s.signed_at);
 }
 
-/** "Sarah Engle and Emilia Burgarin", for a sentence. */
+/** "Sarah Moritz and Emilio Bugarin", for a sentence. */
 export function signerNames(signers: LeaseSigner[]): string {
   const names = signers
     .map((s) => s.signature_name || s.profiles?.full_name || s.profiles?.email)
