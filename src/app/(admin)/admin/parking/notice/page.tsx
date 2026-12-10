@@ -80,8 +80,12 @@ export default async function ParkingNotice({
 
   // Default to the homes an email can't reach — those are the ones that need
   // paper. "all" prints the whole property so the same notice can be shown to
-  // have gone to every door.
-  const onlyUnreachable = sp.who !== "all";
+  // have gone to every door. "missing" prints only the homes that still have
+  // no vehicle on file and can't be emailed, which is the round you actually
+  // walk once the reminder emails have gone out — there's no sense putting a
+  // notice on the door of somebody who already did as they were asked.
+  const who = sp.who === "all" ? "all" : sp.who === "missing" ? "missing" : "unreachable";
+  const onlyUnreachable = who !== "all";
   const rows = (units ?? [])
     .map((u) => {
       const o = occByUnit.get(u.id) ?? null;
@@ -94,6 +98,7 @@ export default async function ParkingNotice({
       };
     })
     .filter((r) => r.occupied && (!onlyUnreachable || !r.reachable))
+    .filter((r) => who !== "missing" || r.vehicles.length === 0)
     .sort((a, b) => {
       const [ax, ay, az] = unitOrder(a.unit.label);
       const [bx, by, bz] = unitOrder(b.unit.label);
@@ -130,9 +135,17 @@ export default async function ParkingNotice({
 
         <div className="mb-6 flex flex-wrap gap-1.5 print:hidden">
           <Link
+            href={`/admin/parking/notice?place=${active.slug}&who=missing`}
+            className={`rounded-lg px-3 py-1.5 text-sm font-medium ${
+              who === "missing" ? "bg-pine text-cream" : "text-ink-soft hover:bg-sand"
+            }`}
+          >
+            Still owing, no email
+          </Link>
+          <Link
             href={`/admin/parking/notice?place=${active.slug}`}
             className={`rounded-lg px-3 py-1.5 text-sm font-medium ${
-              onlyUnreachable ? "bg-pine text-cream" : "text-ink-soft hover:bg-sand"
+              who === "unreachable" ? "bg-pine text-cream" : "text-ink-soft hover:bg-sand"
             }`}
           >
             Homes with no email
@@ -140,7 +153,7 @@ export default async function ParkingNotice({
           <Link
             href={`/admin/parking/notice?place=${active.slug}&who=all`}
             className={`rounded-lg px-3 py-1.5 text-sm font-medium ${
-              onlyUnreachable ? "text-ink-soft hover:bg-sand" : "bg-pine text-cream"
+              who === "all" ? "bg-pine text-cream" : "text-ink-soft hover:bg-sand"
             }`}
           >
             Every occupied home
@@ -152,7 +165,8 @@ export default async function ParkingNotice({
           className="mb-6 flex flex-wrap items-end gap-3 rounded-xl border border-clay bg-white p-4 print:hidden"
         >
           <input type="hidden" name="place" value={active.slug} />
-          {!onlyUnreachable && <input type="hidden" name="who" value="all" />}
+          {/* Keep whichever set is on screen when the date is changed. */}
+          {who !== "unreachable" && <input type="hidden" name="who" value={who} />}
           <label className="block">
             <span className="mb-1 block text-xs font-medium uppercase tracking-wide text-ink-faint">
               Policy takes effect

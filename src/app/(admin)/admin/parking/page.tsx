@@ -5,9 +5,12 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { Card } from "@/components/ui";
 import { PageHeader, StatCard } from "@/components/dashboard-ui";
 import { OfficeParkingForm } from "@/components/office-parking-form";
+import { ParkingChaseCard } from "@/components/parking-chase-card";
 import { removeVehicleForUnit } from "@/app/(admin)/admin/parking/actions";
 import { requireProfile, isStaff } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
+import { PARKING_DEADLINE } from "@/lib/parking-announcement";
+import { formatDate } from "@/lib/format";
 import {
   VEHICLES_PER_HOME,
   VEHICLE_FIELDS,
@@ -169,6 +172,20 @@ export default async function ParkingRollUp({
         <StatCard label="Plate missing / expired" value={String(badPlates.length)} />
         <StatCard label="No email on file" value={String(unreachable.length)} />
       </div>
+
+      <ParkingChaseCard
+        propertyId={active.id}
+        propertySlug={active.slug}
+        deadline={formatDate(PARKING_DEADLINE)}
+        rows={occupied
+          .filter((r) => r.vehicles.length === 0)
+          .map((r) => ({
+            label: r.unit.label,
+            tenant: r.occ?.tenant_name ?? null,
+            reachable: r.reachable,
+            phone: r.occ?.tenant_phone ?? null,
+          }))}
+      />
 
       {badPlates.length > 0 && (
         <Card className="mb-6 border-terracotta/40 p-5 print:hidden">
