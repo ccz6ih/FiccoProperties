@@ -5,9 +5,11 @@ import { Card, Button } from "@/components/ui";
 import { PageHeader, StatusPill } from "@/components/dashboard-ui";
 import { LeaseTimeline, type LeaseEvent } from "@/components/lease-timeline";
 import { LeaseTermsEditor } from "@/components/lease-terms-editor";
+import { LeaseSignersCard } from "@/components/lease-signers-card";
 import { ActionFeedbackButton } from "@/components/action-feedback-button";
 import { formatCents, formatDate } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
+import { getLeaseSigners, ensurePrimarySigner } from "@/lib/lease-signers";
 import {
   sendForSignature,
   endLease,
@@ -18,6 +20,7 @@ import {
 
 type LeaseDetail = {
   id: string;
+  resident_id: string | null;
   rent_cents: number;
   deposit_cents: number;
   start_date: string;
@@ -51,7 +54,7 @@ export default async function LeaseDetailPage({
   const { data: lease } = await supabase
     .from("leases")
     .select(
-      "id, rent_cents, deposit_cents, start_date, end_date, status, terms, signature_name, signature_ip, signed_at, units(label, properties(name, address_line1, city, state, postal_code)), profiles(full_name, email)"
+      "id, resident_id, rent_cents, deposit_cents, start_date, end_date, status, terms, signature_name, signature_ip, signed_at, units(label, properties(name, address_line1, city, state, postal_code)), profiles(full_name, email)"
     )
     .eq("id", id)
     .maybeSingle<LeaseDetail>();
@@ -60,6 +63,12 @@ export default async function LeaseDetailPage({
 
   // lease_events isn't in the generated types yet — use a loose handle.
   const db = supabase as unknown as SupabaseClient;
+
+  // Everyone who has to sign. Older leases get their primary tenant added on
+  // first view, so a lease made before co-signing existed still works.
+  const residentId = lease.resident_id ?? null;
+  if (residentId) await ensurePrimarySigner(db, id, residentId);
+  const signerRows = await getLeaseSigners(db, id);
   const { data: events } = await db
     .from("lease_events")
     .select("id, type, note, created_at, actor_id, profiles(full_name)")
@@ -160,14 +169,25 @@ export default async function LeaseDetailPage({
                 Print / Save as PDF →
               </a>
             </div>
-            {lease.signed_at ? (
-              <dl className="space-y-1.5 text-sm">
-                <RecordRow label="Signed by" value={lease.signature_name ?? "—"} />
-                <RecordRow label="Signed at" value={formatDate(lease.signed_at)} />
-                <RecordRow label="IP address" value={lease.signature_ip ?? "—"} />
+            <LeaseSignersCard
+              leaseId={lease.id}
+              primaryProfileId={residentId}
+              leaseSigned={!!lease.signed_at}
+              signers={signerRows.map((s) => ({
+                id: s.id,
+                profile_id: s.profile_id,
+                signed_at: s.signed_at,
+                signature_name: s.signature_name,
+                name: s.profiles?.full_name ?? null,
+                email: s.profiles?.email ?? null,
+              }))}
+            />
+
+            {lease.signed_at && (
+              <dl className="mt-4 space-y-1.5 border-t border-clay pt-4 text-sm">
+                <RecordRow label="Fully signed" value={formatDate(lease.signed_at)} />
+                <RecordRow label="Last signature from" value={lease.signature_ip ?? "—"} />
               </dl>
-            ) : (
-              <p className="text-sm text-ink-faint">Not yet signed.</p>
             )}
           </Card>
         </div>

@@ -7,6 +7,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { sendNotification } from "@/lib/email";
 import { prorateFirstMonth } from "@/lib/prorate";
+import { getLeaseSigners, ensurePrimarySigner } from "@/lib/lease-signers";
 import type { EmailActionState } from "@/lib/action-state";
 
 export type LeaseFormState = { ok: boolean; error?: string };
@@ -151,25 +152,37 @@ export async function sendForSignature(
     lease_id: id,
     actor_id: user.id,
     type: "sent",
-    note: resend ? "Resent signature request" : "Sent to resident for signature",
+    note: resend ? "Resent signature request" : "Sent for signature",
   });
 
-  // Email the resident to sign — with login credentials if they're new.
-  const email = lease?.profiles?.email?.trim();
-  if (email && lease) {
-    const home = lease.units?.properties?.name
-      ? `${lease.units.properties.name} — ${lease.units.label}`
-      : "your home";
-    const greeting = lease.profiles?.full_name?.split(" ")[0] ?? "there";
+  // Everyone named on the lease gets their own request. A two-tenant household
+  // where only the primary is asked is how you end up with half a lease.
+  if (lease?.resident_id) await ensurePrimarySigner(db, id, lease.resident_id);
+  const signers = await getLeaseSigners(db, id);
+  const home = lease?.units?.properties?.name
+    ? `${lease.units.properties.name} — ${lease.units.label}`
+    : "your home";
+
+  const sentTo: string[] = [];
+  const noEmail: string[] = [];
+
+  for (const signer of signers) {
+    if (signer.signed_at) continue; // already done, don't nag them
+    const email = signer.profiles?.email?.trim();
+    if (!email) {
+      noEmail.push(signer.profiles?.full_name ?? "a tenant");
+      continue;
+    }
+    const greeting = signer.profiles?.full_name?.split(" ")[0] ?? "there";
 
     // If they've never signed in, set a temp password so they can get in.
     let howTo = `<p style="font-size:14px">Sign in to your resident portal at <a href="https://38thaveproperties.com/login" style="color:#2f5d50;font-weight:600">38thaveproperties.com/login</a> (use “Forgot password?” if you need to), then open the <strong>Lease</strong> page to review and e-sign.</p>`;
     try {
       const admin = createAdminClient();
-      const { data: u } = await admin.auth.admin.getUserById(lease.resident_id);
+      const { data: u } = await admin.auth.admin.getUserById(signer.profile_id);
       if (u?.user && !u.user.last_sign_in_at) {
         const tempPassword = `38thAve-${crypto.randomUUID().slice(0, 8)}`;
-        await admin.auth.admin.updateUserById(lease.resident_id, {
+        await admin.auth.admin.updateUserById(signer.profile_id, {
           password: tempPassword,
           email_confirm: true,
         });
@@ -179,19 +192,151 @@ export async function sendForSignature(
       // keep the generic sign-in instructions
     }
 
+    const others = signers.filter((s) => s.profile_id !== signer.profile_id);
+    const bothNote =
+      others.length > 0
+        ? `<p style="font-size:14px">This lease names ${others
+            .map((o) => `<strong>${o.profiles?.full_name ?? "another tenant"}</strong>`)
+            .join(" and ")} as well. Each of you signs separately from your own login, and the lease takes effect once everyone has signed.</p>`
+        : "";
+
     await sendNotification({
       to: email,
       subject: `Action needed: sign your lease for ${home}`,
-      html: `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:560px;color:#2c2622;font-size:15px;line-height:1.7"><div style="font-family:Georgia,serif;font-size:22px;font-weight:600;color:#2f5d50;margin-bottom:12px">Your lease is ready to sign, ${greeting}</div><p>Your lease for <strong>${home}</strong> is ready for your review and electronic signature.</p>${howTo}<p style="margin-top:18px;color:#6f655a;font-size:14px">— The 38th Ave Properties team</p></div>`,
+      html: `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:560px;color:#2c2622;font-size:15px;line-height:1.7"><div style="font-family:Georgia,serif;font-size:22px;font-weight:600;color:#2f5d50;margin-bottom:12px">Your lease is ready to sign, ${greeting}</div><p>Your lease for <strong>${home}</strong> is ready for your review and electronic signature.</p>${bothNote}${howTo}<p style="margin-top:18px;color:#6f655a;font-size:14px">— The 38th Ave Properties team</p></div>`,
+      meta: { kind: "lease_sign_request", refType: "lease", refId: id },
     });
+    sentTo.push(email);
   }
 
   revalidatePath(`/admin/leases/${id}`);
   revalidatePath("/admin/leases");
   revalidatePath("/portal/lease");
-  return email
-    ? { ok: true, sentTo: email }
-    : { ok: true, error: "No email on file — add one to email a sign link." };
+
+  if (sentTo.length === 0) {
+    return { ok: true, error: "Nobody on this lease has an email address, so nothing was sent." };
+  }
+  return {
+    ok: true,
+    sentTo: sentTo.join(", "),
+    error:
+      noEmail.length > 0
+        ? `No email on file for ${noEmail.join(", ")} — they'll have to sign on paper.`
+        : undefined,
+  };
+}
+
+export type SignerState = { ok: boolean; error?: string; notice?: string };
+
+/**
+ * Add another person who must sign this lease.
+ *
+ * Creates their portal account if they haven't got one, because a co-signer
+ * with no login cannot sign. The lease is not in force until everyone added
+ * here has signed.
+ */
+export async function addLeaseSigner(
+  _prev: SignerState,
+  form: FormData
+): Promise<SignerState> {
+  const leaseId = (form.get("lease_id") as string)?.trim();
+  const email = (form.get("email") as string)?.trim().toLowerCase();
+  const name = (form.get("full_name") as string)?.trim() || null;
+  if (!leaseId) return { ok: false, error: "Missing lease." };
+  if (!email) return { ok: false, error: "Enter their email address." };
+
+  const supabase = await createClient();
+  const staff = await requireStaff(supabase);
+  if (!staff) return { ok: false, error: "Staff only." };
+
+  const admin = createAdminClient();
+  const db = admin as unknown as SupabaseClient;
+
+  let { data: account } = await db
+    .from("profiles")
+    .select("id, full_name, email")
+    .ilike("email", email)
+    .maybeSingle<{ id: string; full_name: string | null; email: string | null }>();
+
+  if (!account) {
+    const tempPassword = `38thAve-${crypto.randomUUID().slice(0, 8)}`;
+    const { data: created, error: createErr } = await admin.auth.admin.createUser({
+      email,
+      password: tempPassword,
+      email_confirm: true,
+      user_metadata: { full_name: name ?? email },
+    });
+    if (createErr || !created?.user) {
+      return { ok: false, error: "Could not create their account. Check the email address." };
+    }
+    if (name) await db.from("profiles").update({ full_name: name }).eq("id", created.user.id);
+    account = { id: created.user.id, full_name: name, email };
+  } else if (name && !account.full_name) {
+    await db.from("profiles").update({ full_name: name }).eq("id", account.id);
+  }
+
+  const { error } = await db
+    .from("lease_signers")
+    .upsert({ lease_id: leaseId, profile_id: account.id }, { onConflict: "lease_id,profile_id" });
+  if (error) return { ok: false, error: "Could not add them to the lease." };
+
+  // Put them on the home too, so the portal, messages and maintenance work.
+  const { data: lease } = await db
+    .from("leases")
+    .select("unit_id")
+    .eq("id", leaseId)
+    .maybeSingle<{ unit_id: string }>();
+  if (lease?.unit_id) {
+    await db
+      .from("unit_occupants")
+      .upsert(
+        { unit_id: lease.unit_id, profile_id: account.id, is_primary: false },
+        { onConflict: "unit_id,profile_id" }
+      );
+  }
+
+  await db.from("lease_events").insert({
+    lease_id: leaseId,
+    actor_id: staff.id,
+    type: "note",
+    note: `Added ${account.full_name ?? email} as a signer`,
+  });
+
+  revalidatePath(`/admin/leases/${leaseId}`);
+  revalidatePath("/portal/lease");
+  return {
+    ok: true,
+    notice: `${account.full_name ?? email} added. Send the lease for signature to email them a link.`,
+  };
+}
+
+/** Remove a co-signer. The primary tenant can't be removed. */
+export async function removeLeaseSigner(form: FormData): Promise<void> {
+  const leaseId = (form.get("lease_id") as string)?.trim();
+  const signerId = (form.get("signer_id") as string)?.trim();
+  if (!leaseId || !signerId) return;
+
+  const supabase = await createClient();
+  const staff = await requireStaff(supabase);
+  if (!staff) return;
+
+  const db = loose(supabase);
+  const { data: lease } = await db
+    .from("leases")
+    .select("resident_id")
+    .eq("id", leaseId)
+    .maybeSingle<{ resident_id: string }>();
+  const { data: row } = await db
+    .from("lease_signers")
+    .select("profile_id, signed_at")
+    .eq("id", signerId)
+    .maybeSingle<{ profile_id: string; signed_at: string | null }>();
+
+  // Never drop the primary tenant, and never quietly erase a signature.
+  if (!row || row.profile_id === lease?.resident_id || row.signed_at) return;
+
+  await db.from("lease_signers").delete().eq("id", signerId);
+  revalidatePath(`/admin/leases/${leaseId}`);
 }
 
 /** End an active lease (normal expiry/move-out). */

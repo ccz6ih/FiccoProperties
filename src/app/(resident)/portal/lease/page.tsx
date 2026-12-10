@@ -5,6 +5,7 @@ import { formatCents, formatDate } from "@/lib/format";
 import { requireProfile } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { getLeaseSigners, outstandingSigners } from "@/lib/lease-signers";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 const LEASE_BUCKET = "lease-docs";
@@ -104,20 +105,42 @@ export default async function LeasePage() {
   const { user } = await requireProfile("/portal/lease");
   const supabase = await createClient();
 
-  const { data: leases } = await supabase
+  // Leases this person is named on — as the primary tenant or as a co-signer.
+  // A co-tenant used to see nothing here, because the lookup was by
+  // resident_id and only one person can hold that.
+  const db = supabase as unknown as SupabaseClient;
+  const { data: myRows } = await db
+    .from("lease_signers")
+    .select("lease_id, signed_at")
+    .eq("profile_id", user.id)
+    .returns<{ lease_id: string; signed_at: string | null }[]>();
+
+  const signedByMe = new Map((myRows ?? []).map((r) => [r.lease_id, r.signed_at]));
+  const ids = [...new Set((myRows ?? []).map((r) => r.lease_id))];
+
+  let query = supabase
     .from("leases")
     .select(
       "id, rent_cents, deposit_cents, start_date, end_date, status, terms, signature_name, signed_at, document_url, units(label, properties(name, address_line1, city, state))"
     )
-    .eq("resident_id", user.id)
-    .order("start_date", { ascending: false })
-    .returns<LeaseRow[]>();
+    .order("start_date", { ascending: false });
+  query = ids.length > 0 ? query.in("id", ids) : query.eq("resident_id", user.id);
+  const { data: leases } = await query.returns<LeaseRow[]>();
 
   const sharedDocs = await getSharedLeaseDocs(user.id);
 
-  // Prioritise a lease awaiting signature, then the active one, then most recent.
-  const pending = leases?.find((l) => l.status === "pending_signature");
-  const lease = pending ?? leases?.find((l) => l.status === "active") ?? leases?.[0];
+  // Prioritise a lease awaiting MY signature, then the active one, then most recent.
+  const pending = leases?.find(
+    (l) => l.status === "pending_signature" && signedByMe.get(l.id) === null
+  );
+  const partSigned = leases?.find((l) => l.status === "pending_signature");
+  const lease =
+    pending ?? partSigned ?? leases?.find((l) => l.status === "active") ?? leases?.[0];
+
+  // Everyone on the chosen lease, so we can say who is still outstanding.
+  const signers = lease ? await getLeaseSigners(db, lease.id) : [];
+  const iHaveSigned = lease ? !!signedByMe.get(lease.id) : false;
+  const waiting = outstandingSigners(signers);
 
   if (!lease) {
     return (
@@ -136,10 +159,11 @@ export default async function LeasePage() {
   }
 
   if (lease.status === "pending_signature") {
+    const others = signers.filter((s) => s.profile_id !== user.id);
     return (
       <div className="mx-auto max-w-3xl">
         <PageHeader
-          title="Sign your lease"
+          title={iHaveSigned ? "Your lease" : "Sign your lease"}
           subtitle={`${lease.units?.properties?.name ?? ""} · ${lease.units?.label ?? ""}`}
         />
         <Card className="mb-6 overflow-hidden">
@@ -153,7 +177,54 @@ export default async function LeasePage() {
             />
           </dl>
         </Card>
-        <LeaseSignForm leaseId={lease.id} terms={lease.terms} />
+
+        {/* Who still has to sign. Without this, signing first looks like
+            nothing happened: the lease stays pending until the last one. */}
+        {others.length > 0 && (
+          <Card className="mb-6 p-5">
+            <h2 className="font-display text-base font-semibold text-ink">
+              Everyone on this lease
+            </h2>
+            <ul className="mt-3 space-y-2">
+              {signers.map((s) => (
+                <li key={s.id} className="flex items-center gap-2 text-sm">
+                  <span
+                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${
+                      s.signed_at
+                        ? "bg-pine text-cream"
+                        : "border border-clay-deep bg-white text-ink-faint"
+                    }`}
+                    aria-hidden
+                  >
+                    {s.signed_at ? "✓" : ""}
+                  </span>
+                  <span className={s.signed_at ? "text-ink" : "text-ink-soft"}>
+                    {s.profiles?.full_name ?? s.profiles?.email ?? "Tenant"}
+                    {s.profile_id === user.id ? " (you)" : ""}
+                  </span>
+                  <span className="text-xs text-ink-faint">
+                    {s.signed_at ? `signed ${formatDate(s.signed_at)}` : "not signed yet"}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-3 text-xs text-ink-faint">
+              The lease takes effect once everyone named on it has signed.
+            </p>
+          </Card>
+        )}
+
+        {iHaveSigned ? (
+          <div className="mb-6 rounded-xl border border-pine/30 bg-pine-soft px-4 py-3 text-sm text-pine-dark">
+            ✓ You&apos;ve signed. We&apos;re waiting on{" "}
+            {waiting
+              .map((s) => s.profiles?.full_name ?? s.profiles?.email ?? "the other tenant")
+              .join(" and ")}
+            . You&apos;ll both get a copy by email once it&apos;s complete.
+          </div>
+        ) : (
+          <LeaseSignForm leaseId={lease.id} terms={lease.terms} />
+        )}
         <LeaseDocsCard docs={sharedDocs} />
       </div>
     );

@@ -7,8 +7,15 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { sendNotification, esc } from "@/lib/email";
 import { formatCents } from "@/lib/format";
+import {
+  getLeaseSigners,
+  allHaveSigned,
+  outstandingSigners,
+  signerNames,
+  type LeaseSigner,
+} from "@/lib/lease-signers";
 
-export type SignState = { ok: boolean; error?: string };
+export type SignState = { ok: boolean; error?: string; waitingOn?: number };
 
 type LeaseDetail = {
   rent_cents: number;
@@ -19,11 +26,51 @@ type LeaseDetail = {
   units: { label: string; properties: { name: string | null } | null } | null;
 };
 
-/** Email signed-lease copies to the resident and the owners (you + Lou). */
+/**
+ * Tell the other tenants (and the office) that one signature is in and the
+ * lease is still waiting. Without this, the first person signs and nothing
+ * happens visibly anywhere — the lease just sits in pending_signature.
+ */
+async function emailAwaitingOthers(
+  leaseId: string,
+  signers: LeaseSigner[],
+  justSigned: string
+) {
+  const waiting = outstandingSigners(signers);
+  const to = waiting
+    .map((s) => s.profiles?.email)
+    .filter((e): e is string => !!e)
+    .join(",");
+
+  if (to) {
+    await sendNotification({
+      to,
+      subject: "One more signature needed on your lease",
+      html: `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:620px;color:#2c2622"><div style="font-family:Georgia,serif;font-size:20px;color:#2f5d50">Your lease is waiting for you</div><p style="font-size:14px;line-height:1.6">${esc(
+        justSigned
+      )} has signed. The lease isn't in force until everyone named on it has signed, so yours is the last step.</p><p style="font-size:14px"><a href="https://38thaveproperties.com/portal/lease" style="color:#2f5d50;font-weight:600">Open and sign it →</a></p><p style="font-size:12px;color:#9b9286;margin-top:16px">38th Ave Properties · W 38th Ave, Wheat Ridge, CO</p></div>`,
+      meta: { kind: "lease_awaiting", refType: "lease", refId: leaseId },
+    });
+  }
+
+  const names = waiting
+    .map((s) => s.profiles?.full_name || s.profiles?.email || "someone")
+    .join(", ");
+  await sendNotification({
+    subject: `Lease part-signed — waiting on ${names}`,
+    html: `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:620px;color:#2c2622"><p style="font-size:14px">${esc(
+      justSigned
+    )} has signed. Still waiting on <strong>${esc(names)}</strong>${
+      to ? "" : " — and we have no email address for them, so nobody has been told"
+    }.</p><p style="font-size:13px"><a href="https://38thaveproperties.com/admin/leases/${leaseId}" style="color:#2f5d50;font-weight:600">Open in admin →</a></p></div>`,
+  });
+}
+
+/** Email signed-lease copies to every signer and the owners (you + Lou). */
 async function emailLeaseCopies(
   supabase: Awaited<ReturnType<typeof createClient>>,
   leaseId: string,
-  residentEmail: string | undefined,
+  signers: LeaseSigner[],
   signatureName: string
 ) {
   const { data: ld } = await supabase
@@ -57,6 +104,12 @@ async function emailLeaseCopies(
   const termsBlock = ld?.terms
     ? `<pre style="white-space:pre-wrap;font-family:ui-monospace,monospace;font-size:12px;color:#2c2622;background:#faf7f1;border:1px solid #e6dcc8;border-radius:8px;padding:12px;margin-top:10px">${esc(ld.terms)}</pre>`
     : "";
+
+  // Everyone who signed gets their own copy, not just whoever signed last.
+  const residentEmail = signers
+    .map((s) => s.profiles?.email)
+    .filter((e): e is string => !!e)
+    .join(",");
 
   if (residentEmail) {
     await sendNotification({
@@ -112,18 +165,29 @@ export async function signLease(
   } = await supabase.auth.getUser();
   if (!user) return { ok: false, error: "Your session expired. Please sign in again." };
 
-  // Confirm the lease belongs to this resident and is awaiting signature. RLS
-  // also enforces this, but we check to give a clear message.
-  const { data: lease } = await supabase
+  const db = supabase as unknown as SupabaseClient;
+
+  const { data: lease } = await db
     .from("leases")
     .select("id, status, resident_id")
     .eq("id", lease_id)
-    .maybeSingle();
-
-  if (!lease || lease.resident_id !== user.id)
-    return { ok: false, error: "Lease not found." };
+    .maybeSingle<{ id: string; status: string; resident_id: string }>();
+  if (!lease) return { ok: false, error: "Lease not found." };
   if (lease.status !== "pending_signature")
     return { ok: false, error: "This lease is not awaiting your signature." };
+
+  // This person's own line on the lease. A lease can name two or three people
+  // and each signs for themselves, so the question is not "is this the tenant"
+  // but "is this person one of the signatories".
+  const { data: mine } = await db
+    .from("lease_signers")
+    .select("id, signed_at")
+    .eq("lease_id", lease_id)
+    .eq("profile_id", user.id)
+    .maybeSingle<{ id: string; signed_at: string | null }>();
+
+  if (!mine) return { ok: false, error: "This lease isn't awaiting your signature." };
+  if (mine.signed_at) return { ok: false, error: "You've already signed this lease." };
 
   const hdrs = await headers();
   const ip =
@@ -131,21 +195,19 @@ export async function signLease(
     hdrs.get("x-real-ip") ||
     null;
 
-  const db = supabase as unknown as SupabaseClient;
+  const now = new Date().toISOString();
 
-  const { error } = await db
-    .from("leases")
-    .update({
-      status: "active",
-      signature_name,
-      signature_ip: ip,
-      signed_at: new Date().toISOString(),
-    })
-    .eq("id", lease_id);
+  const { error: signErr } = await db
+    .from("lease_signers")
+    .update({ signed_at: now, signature_name, signature_ip: ip })
+    .eq("id", mine.id);
+  if (signErr)
+    return { ok: false, error: "Could not record your signature. Please try again." };
 
-  if (error) return { ok: false, error: "Could not record your signature. Please try again." };
-
-  await db.from("lease_events").insert([
+  // The acknowledgement initials go in their own rows. Checked rather than
+  // ignored: these were silently rejected for months, taking the signature
+  // event down with them, so a failure here needs to be visible.
+  const { error: evErr } = await db.from("lease_events").insert([
     {
       lease_id,
       actor_id: user.id,
@@ -159,12 +221,31 @@ export async function signLease(
       note: `Initialed (${ackInits[i]}): ${label}`,
     })),
   ]);
+  if (evErr) console.error("lease_events insert failed", evErr);
 
-  // Email copies to the resident and the owners.
-  await emailLeaseCopies(supabase, lease_id, user.email, signature_name);
+  // Active only once everybody named on it has signed.
+  const signers = await getLeaseSigners(db, lease_id);
+  const complete = allHaveSigned(signers);
+
+  if (complete) {
+    const { error } = await db
+      .from("leases")
+      .update({
+        status: "active",
+        signature_name: signerNames(signers),
+        signature_ip: ip,
+        signed_at: now,
+      })
+      .eq("id", lease_id);
+    if (error) return { ok: false, error: "Signed, but the lease could not be activated." };
+
+    await emailLeaseCopies(supabase, lease_id, signers, signerNames(signers));
+  } else {
+    await emailAwaitingOthers(lease_id, signers, signature_name);
+  }
 
   revalidatePath("/portal/lease");
   revalidatePath("/portal");
   revalidatePath(`/admin/leases/${lease_id}`);
-  return { ok: true };
+  return { ok: true, waitingOn: outstandingSigners(signers).length };
 }
