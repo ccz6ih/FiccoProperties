@@ -210,6 +210,12 @@ export default async function ParkingRollUp({
             An expired tag also counts as &ldquo;legally incapable of operating&rdquo; for a Wheat
             Ridge nuisance report, which puts the notice work on the city.
           </p>
+          <Link
+            href={`/admin/parking/tags?place=${active.slug}`}
+            className="mt-3 inline-block text-sm font-medium text-pine hover:text-pine-dark"
+          >
+            Tag a vehicle →
+          </Link>
         </Card>
       )}
 

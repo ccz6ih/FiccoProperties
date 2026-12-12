@@ -36,6 +36,56 @@ export function addDaysIso(iso: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+/**
+ * Mountain Time wall-clock as a `datetime-local` input wants it.
+ *
+ * A tow tag is the one notice where the time of day is the whole point, so the
+ * form has to open on the clock on the wall at the property, not the server's.
+ */
+export function denverDateTimeInput(now: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(now);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "00";
+  // en-CA renders midnight as "24" in some runtimes; the input wants "00".
+  const hour = get("hour") === "24" ? "00" : get("hour");
+  return `${get("year")}-${get("month")}-${get("day")}T${hour}:${get("minute")}`;
+}
+
+/** Mountain Time's UTC offset at a given instant, e.g. "-07:00". */
+export function denverOffset(at: Date = new Date()): string {
+  const name = new Intl.DateTimeFormat("en-US", {
+    timeZone: ZONE,
+    timeZoneName: "longOffset",
+  })
+    .formatToParts(at)
+    .find((p) => p.type === "timeZoneName")?.value;
+  // "GMT-07:00" → "-07:00". "GMT" (never for Denver) → "+00:00".
+  const m = /GMT([+-]\d{2}:\d{2})/.exec(name ?? "");
+  return m ? m[1] : "+00:00";
+}
+
+/**
+ * Read a `datetime-local` value as Mountain Time and return the real instant.
+ *
+ * Without this the browser's string is parsed as UTC on the server, which puts
+ * a tag placed at 9am on the glass at 2am — and the deadline with it.
+ */
+export function denverInputToDate(local: string): Date | null {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(local)) return null;
+  // Resolve the offset using a first guess at the instant, which is only wrong
+  // inside the one ambiguous hour each autumn — and then only by an hour.
+  const guess = new Date(`${local}:00Z`);
+  const parsed = new Date(`${local}:00${denverOffset(guess)}`);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
 /** Whole days from `from` to `to` (both YYYY-MM-DD). Negative = `to` is past. */
 export function daysBetweenIso(from: string, to: string): number {
   const parse = (iso: string) => {
