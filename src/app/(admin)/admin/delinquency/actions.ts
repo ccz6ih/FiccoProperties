@@ -15,7 +15,7 @@ import {
   type UnitInfo,
   type OccInfo,
 } from "@/lib/demand";
-import { todayDenver } from "@/lib/dates";
+import { todayDenver, addDaysIso } from "@/lib/dates";
 
 export type LateFeeState = { ok: boolean; error?: string; notice?: string };
 
@@ -73,7 +73,7 @@ export async function voidRentCharge(form: FormData) {
 
   const supabase = await createClient();
   const db = supabase as unknown as SupabaseClient;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayDenver();
   let touchedUnit: string | null = null;
 
   for (const chargeId of chargeIds) {
@@ -158,7 +158,7 @@ export async function addLateFee(
 
   const supabase = await createClient();
   const db = supabase as unknown as SupabaseClient;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayDenver();
 
   const { data: charge, error } = await db
     .from("charges")
@@ -355,17 +355,16 @@ export async function createLeaseViolationForUnit(form: FormData) {
 
   const supabase = await createClient();
   const db = supabase as unknown as SupabaseClient;
-  const now = new Date();
-  const todayIso = now.toISOString().slice(0, 10);
+  // Mountain Time. On UTC servers a notice drafted after 5pm dates itself
+  // tomorrow and counts the cure period from the wrong day.
+  const todayIso = todayDenver();
 
   const [{ data: unit }, { data: occ }] = await Promise.all([
     db.from("units").select("label, properties(name, address_line1, city, postal_code)").eq("id", unitId).maybeSingle<UnitInfo>(),
     db.from("unit_occupancy").select("tenant_name, occupant_profile_id, rent_cents, profiles:occupant_profile_id(full_name)").eq("unit_id", unitId).maybeSingle<OccInfo>(),
   ]);
 
-  const cure = new Date(now);
-  cure.setDate(cure.getDate() + cureDays);
-  const cureIso = cure.toISOString().slice(0, 10);
+  const cureIso = addDaysIso(todayIso, cureDays);
 
   const p = unit?.properties ?? null;
   const homeLabel = [p?.name, unit?.label].filter(Boolean).join(" — ");
@@ -433,20 +432,14 @@ export async function createTerminationNotice(form: FormData) {
 
   const supabase = await createClient();
   const db = supabase as unknown as SupabaseClient;
-  const now = new Date();
-  const todayIso = now.toISOString().slice(0, 10);
+  const todayIso = todayDenver();
 
   const [{ data: unit }, { data: occ }] = await Promise.all([
     db.from("units").select("label, properties(name, address_line1, city, postal_code)").eq("id", unitId).maybeSingle<UnitInfo>(),
     db.from("unit_occupancy").select("tenant_name, occupant_profile_id, rent_cents, profiles:occupant_profile_id(full_name)").eq("unit_id", unitId).maybeSingle<OccInfo>(),
   ]);
 
-  let moveOutIso = moveOutForm;
-  if (!moveOutIso) {
-    const d = new Date(now);
-    d.setDate(d.getDate() + (TERM_DAYS[ground] ?? 21));
-    moveOutIso = d.toISOString().slice(0, 10);
-  }
+  const moveOutIso = moveOutForm ?? addDaysIso(todayIso, TERM_DAYS[ground] ?? 21);
 
   let priorDemandDate = priorDemandForm;
   if (ground === "repeat" && !priorDemandDate) {
@@ -583,7 +576,7 @@ async function buildNoFaultForUnit(
   createdBy: string,
   now: Date
 ) {
-  const todayIso = now.toISOString().slice(0, 10);
+  const todayIso = todayDenver(now);
 
   const [{ data: unit }, { data: occ }, { data: demands }] = await Promise.all([
     db
@@ -616,9 +609,7 @@ async function buildNoFaultForUnit(
   const homeLabel = [p?.name, unit?.label].filter(Boolean).join(" — ");
   const fullAddress = [p?.address_line1, unit?.label].filter(Boolean).join(", ") || homeLabel;
 
-  const moveOut = new Date(now);
-  moveOut.setDate(moveOut.getDate() + 90);
-  const moveOutIso = moveOut.toISOString().slice(0, 10);
+  const moveOutIso = addDaysIso(todayIso, 90);
 
   const lateHistory = await getLateHistory(db, unitId);
 
