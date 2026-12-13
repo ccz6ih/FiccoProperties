@@ -6,6 +6,8 @@ import {
   MaintenanceStatusControl,
   MaintenancePriorityControl,
   MaintenanceAssigneeControl,
+  MaintenanceMoveControl,
+  type MoveUnitOpt,
 } from "@/components/maintenance-controls";
 import { MaintenanceCommentForm } from "@/components/maintenance-comment-form";
 import { MaintenanceVendorPanel } from "@/components/maintenance-vendor-panel";
@@ -125,6 +127,19 @@ export default async function MaintenanceDetail({
       .createSignedUrl(p.path, 3600);
     if (signed?.signedUrl) photoUrls.push(signed.signedUrl);
   }
+
+  // Every home, so a request filed against the wrong one can be moved. All four
+  // properties have a "Unit 16", which is how that happens in the first place.
+  const { data: unitRows } = await db
+    .from("units")
+    .select("id, label, properties(name)")
+    .order("label")
+    .returns<{ id: string; label: string; properties: { name: string | null } | null }[]>();
+  const moveUnits: MoveUnitOpt[] = (unitRows ?? []).map((u) => ({
+    id: u.id,
+    label: u.label,
+    property: u.properties?.name ?? "Unassigned",
+  }));
 
   const thread = comments ?? [];
   const staffList = staff ?? [];
@@ -307,6 +322,15 @@ export default async function MaintenanceDetail({
             {user && request.assigned_to === user.id && (
               <p className="pt-1 text-xs font-medium text-pine-dark">✓ Assigned to you</p>
             )}
+          </div>
+
+          <div className="border-t border-clay pt-4">
+            <MaintenanceMoveControl
+              id={request.id}
+              currentUnitId={request.unit_id}
+              units={moveUnits}
+              workOrderSentAt={vendorState?.work_order_sent_at ?? null}
+            />
           </div>
 
           <div className="border-t border-clay pt-4">

@@ -12,7 +12,90 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 const STATUSES = ["open", "in_progress", "on_hold", "completed", "cancelled"];
 const PRIORITIES = ["low", "normal", "high", "emergency"];
 
-export type NewRequestState = { ok: boolean; error?: string };
+export type NewRequestState = { ok: boolean; error?: string; home?: string };
+
+export type MoveRequestState = { ok: boolean; error?: string; notice?: string };
+
+/**
+ * Move a request to a different home.
+ *
+ * Every property here has a "Unit 16" — all four do — so a request filed
+ * against the right unit number under the wrong property is an easy mistake and
+ * was an unfixable one: unit_id was written once at creation and never updated
+ * anywhere, so the only remedies were deleting the request or editing the
+ * database by hand.
+ *
+ * The move is recorded as an internal comment rather than done silently.
+ * Otherwise a request's history reads as though it had always belonged to the
+ * home it ended up on, and "why is this here?" has no answer six months later.
+ */
+export async function setMaintenanceUnit(
+  _prev: MoveRequestState,
+  form: FormData
+): Promise<MoveRequestState> {
+  const { profile } = await requireProfile("/admin/maintenance");
+  if (!isStaff(profile)) return { ok: false, error: "Staff only." };
+
+  const id = (form.get("id") as string)?.trim();
+  const unitId = (form.get("unit_id") as string)?.trim();
+  if (!id || !unitId) return { ok: false, error: "Which request, and which home?" };
+
+  const supabase = await createClient();
+  const db = supabase as unknown as SupabaseClient;
+
+  const homeOf = async (uid: string | null) => {
+    if (!uid) return null;
+    const { data } = await db
+      .from("units")
+      .select("label, properties(name)")
+      .eq("id", uid)
+      .maybeSingle<{ label: string; properties: { name: string | null } | null }>();
+    return data
+      ? `${data.properties?.name ? `${data.properties.name} · ` : ""}${data.label}`
+      : null;
+  };
+
+  const { data: req } = await db
+    .from("maintenance_requests")
+    .select("unit_id, work_order_sent_at")
+    .eq("id", id)
+    .maybeSingle<{ unit_id: string | null; work_order_sent_at: string | null }>();
+  if (!req) return { ok: false, error: "That request no longer exists." };
+  if (req.unit_id === unitId) return { ok: false, error: "It's already on that home." };
+
+  const to = await homeOf(unitId);
+  if (!to) return { ok: false, error: "That home doesn't exist." };
+  const from = await homeOf(req.unit_id);
+
+  const { error } = await db
+    .from("maintenance_requests")
+    .update({ unit_id: unitId, updated_at: new Date().toISOString() })
+    .eq("id", id);
+  if (error) return { ok: false, error: "Could not move it. Please try again." };
+
+  // Internal, so the resident never sees the filing correction.
+  await db.from("maintenance_comments").insert({
+    request_id: id,
+    body: [
+      `Moved from ${from ?? "no home"} to ${to}.`,
+      req.work_order_sent_at
+        ? "A work order had already been emailed for this request — it named the old home, so re-send it if the vendor is still going."
+        : null,
+    ]
+      .filter(Boolean)
+      .join(" "),
+    internal: true,
+    author_id: profile!.id,
+  });
+
+  revalidatePath(`/admin/maintenance/${id}`);
+  revalidatePath("/admin/maintenance");
+  revalidatePath("/admin");
+  if (req.unit_id) revalidatePath(`/admin/units/${req.unit_id}`);
+  revalidatePath(`/admin/units/${unitId}`);
+
+  return { ok: true, notice: `Moved to ${to}.` };
+}
 
 /**
  * Staff-opened maintenance request (e.g. a tenant told you in person). Can
@@ -60,10 +143,23 @@ export async function createAdminMaintenanceRequest(
   });
   if (error) return { ok: false, error: "Could not create the request." };
 
+  // Name the home back. Every property has a "Unit 16", so a confirmation that
+  // only says "added" leaves the one mistake worth catching invisible — the
+  // right unit number under the wrong property.
+  let home: string | undefined;
+  if (unitId) {
+    const { data: u } = await db
+      .from("units")
+      .select("label, properties(name)")
+      .eq("id", unitId)
+      .maybeSingle<{ label: string; properties: { name: string | null } | null }>();
+    if (u) home = `${u.properties?.name ? `${u.properties.name} · ` : ""}${u.label}`;
+  }
+
   revalidatePath("/admin/maintenance");
   revalidatePath("/admin");
   if (unitId) revalidatePath(`/admin/units/${unitId}`);
-  return { ok: true };
+  return { ok: true, home };
 }
 
 export async function setMaintenanceStatus(form: FormData) {

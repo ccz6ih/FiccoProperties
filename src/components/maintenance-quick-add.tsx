@@ -127,7 +127,17 @@ export function MaintenanceQuickAdd({ units }: { units: MaintUnitOpt[] }) {
       </div>
 
       {state.error && <p className="text-xs text-terracotta-dark">{state.error}</p>}
-      {state.ok && <p className="text-xs text-pine">Added to the board ✓</p>}
+      {state.ok && (
+        <p className="text-xs text-pine">
+          {state.home ? (
+            <>
+              Added to the board — <strong>{state.home}</strong> ✓
+            </>
+          ) : (
+            "Added to the board, with no home on it ✓"
+          )}
+        </p>
+      )}
 
       <div className="flex items-center gap-3">
         <Button type="submit" variant="primary" disabled={pending}>
