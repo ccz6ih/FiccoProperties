@@ -35,6 +35,7 @@ import {
 
 const LEASE_BUCKET = "lease-docs";
 import { formatCents, formatDate, humanize } from "@/lib/format";
+import { todayDenver } from "@/lib/dates";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { CONDITION_BUCKET, listingPublicUrl } from "@/lib/unit-photos";
@@ -314,12 +315,13 @@ export default async function UnitDetail({
   // survives the column not being there yet.
   const { data: noticeRow } = await db
     .from("unit_occupancy")
-    .select("notice_given_on, notice_move_out_on, notice_reason")
+    .select("notice_given_on, notice_move_out_on, notice_reason, forwarding_address")
     .eq("unit_id", id)
     .maybeSingle<{
       notice_given_on: string | null;
       notice_move_out_on: string | null;
       notice_reason: string | null;
+      forwarding_address: string | null;
     }>();
 
   // Past tenancies on this home. Fetched on its own rather than joined so an
@@ -661,7 +663,23 @@ export default async function UnitDetail({
                     {noticeRow.notice_given_on
                       ? formatDate(noticeRow.notice_given_on)
                       : "—"}
-                    {noticeRow.notice_reason ? ` · ${noticeRow.notice_reason}` : ""}
+                  </div>
+                  {noticeRow.notice_reason && (
+                    <div className="mt-1.5 whitespace-pre-line border-l-2 border-terracotta/40 pl-2 text-xs italic text-ink-soft">
+                      {noticeRow.notice_reason}
+                    </div>
+                  )}
+                  <div className="mt-1.5 text-xs">
+                    <span className="text-ink-faint">Deposit goes to: </span>
+                    {noticeRow.forwarding_address ? (
+                      <span className="whitespace-pre-line text-ink">
+                        {noticeRow.forwarding_address}
+                      </span>
+                    ) : (
+                      <span className="font-semibold text-terracotta-dark">
+                        no forwarding address yet — ask before they go
+                      </span>
+                    )}
                   </div>
                   <form action={clearNoticeToVacate} className="mt-2">
                     <input type="hidden" name="unit_id" value={unit.id} />
@@ -682,6 +700,8 @@ export default async function UnitDetail({
                   givenOn={noticeRow?.notice_given_on ?? null}
                   leavingOn={noticeRow?.notice_move_out_on ?? null}
                   reason={noticeRow?.notice_reason ?? null}
+                  forwarding={noticeRow?.forwarding_address ?? null}
+                  today={todayDenver()}
                 />
               </div>
             </div>

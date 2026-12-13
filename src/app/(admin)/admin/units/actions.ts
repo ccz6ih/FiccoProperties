@@ -14,7 +14,8 @@ import {
 import { notifyOwnersOfNewTenant } from "@/lib/new-tenant-email";
 import { sendMoveInStatement } from "@/lib/portal-invite";
 import { prorateFirstMonth, moveInTotal } from "@/lib/prorate";
-import { sendNotification, notificationHtml } from "@/lib/email";
+import { saveNoticeToVacate } from "@/lib/notice-to-vacate";
+import { formatDate } from "@/lib/format";
 
 /**
  * Send (or re-send) a resident their sign-in details.
@@ -716,6 +717,10 @@ export type NoticeState = { ok: boolean; error?: string; notice?: string };
  * Deliberately separate from the move-out itself, which happens weeks later.
  * This is the moment the turn becomes plannable, so it's worth capturing on
  * the day it's said rather than reconstructing it from the walk-through notes.
+ *
+ * The saving, the history line and the owner email all live in
+ * saveNoticeToVacate, because the resident portal takes a notice too and the
+ * two must not drift.
  */
 export async function recordNoticeToVacate(
   _prev: NoticeState,
@@ -725,77 +730,24 @@ export async function recordNoticeToVacate(
   if (!isStaff(profile)) return { ok: false, error: "Staff only." };
 
   const unitId = (form.get("unit_id") as string)?.trim();
-  const givenOn = (form.get("notice_given_on") as string)?.trim();
-  const leavingOn = (form.get("notice_move_out_on") as string)?.trim();
-  const reason = ((form.get("notice_reason") as string) ?? "").trim();
-  if (!unitId) return { ok: false, error: "Which home?" };
-
-  const iso = /^\d{4}-\d{2}-\d{2}$/;
-  if (!iso.test(givenOn)) return { ok: false, error: "When did they give notice?" };
-  if (!iso.test(leavingOn)) return { ok: false, error: "When are they leaving?" };
-  if (leavingOn < givenOn) {
-    return { ok: false, error: "They can't be leaving before they gave notice." };
-  }
-
-  const db = createAdminClient() as unknown as SupabaseClient;
-  const { data: occ } = await db
-    .from("unit_occupancy")
-    .select("tenant_name, rent_cents")
-    .eq("unit_id", unitId)
-    .maybeSingle<{ tenant_name: string | null; rent_cents: number | null }>();
-
-  const { error } = await db
-    .from("unit_occupancy")
-    .update({
-      notice_given_on: givenOn,
-      notice_move_out_on: leavingOn,
-      notice_reason: reason || null,
-    })
-    .eq("unit_id", unitId);
-  if (error) return { ok: false, error: "Could not save that. Please try again." };
-
-  const { data: unit } = await db
-    .from("units")
-    .select("label, properties(name)")
-    .eq("id", unitId)
-    .maybeSingle<{ label: string; properties: { name: string | null } | null }>();
-  const home = unit
-    ? `${unit.properties?.name ? `${unit.properties.name} · ` : ""}${unit.label}`
-    : "a home";
-
-  // Colorado requires a full rental period's notice for a month-to-month
-  // tenancy; short notice is worth flagging while there's still time to talk.
-  const days = Math.round(
-    (new Date(`${leavingOn}T00:00:00`).getTime() -
-      new Date(`${givenOn}T00:00:00`).getTime()) /
-      86_400_000
-  );
-
-  await sendNotification({
-    subject: `Notice to vacate — ${home} · leaving ${leavingOn}`,
-    html: notificationHtml("A resident has given notice", [
-      ["Home", home],
-      ["Resident", occ?.tenant_name ?? "—"],
-      ["Notice given", givenOn],
-      ["Leaving", `${leavingOn} (${days} days' notice)`],
-      ...(reason ? ([["Reason given", reason]] as [string, string][]) : []),
-      ...(days < 28
-        ? ([
-            [
-              "Worth checking",
-              "That's less than a full rental period. Colorado normally requires 28 days' notice on a month-to-month tenancy — check the lease before accepting the date.",
-            ],
-          ] as [string, string][])
-        : []),
-      ["Next", `Plan the make-ready and get the listing up: https://38thaveproperties.com/admin/units/${unitId}`],
-    ]),
+  const result = await saveNoticeToVacate({
+    unitId,
+    givenOn: (form.get("notice_given_on") as string)?.trim(),
+    leavingOn: (form.get("notice_move_out_on") as string)?.trim(),
+    reason: (form.get("notice_reason") as string) ?? null,
+    forwarding: (form.get("forwarding_address") as string) ?? null,
+    actorId: profile!.id,
+    source: "office",
   });
+  if (!result.ok) return { ok: false, error: result.error };
 
   revalidatePath(`/admin/units/${unitId}`);
   revalidatePath("/admin");
   return {
     ok: true,
-    notice: `Recorded — ${home} is leaving ${leavingOn}.`,
+    notice: `Recorded — ${result.home} is leaving ${formatDate(
+      result.leavingOn
+    )}. Lou and Tony have been emailed.`,
   };
 }
 

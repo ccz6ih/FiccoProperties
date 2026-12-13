@@ -54,6 +54,7 @@ function nextAnniversary(startIso: string, now: Date) {
 
 const tools = [
   { href: "/portal/check-in", label: "Move-in check-in", hint: "Photos & disclosures" },
+  { href: "/portal/notice", label: "Give notice", hint: "Tell us you're leaving" },
   { href: "/portal/move-out", label: "Move-out", hint: "Photos & deposit" },
   { href: "/portal/payments", label: "Pay rent", hint: "Charges & history" },
   { href: "/statement", label: "Rent statement", hint: "Printable ledger" },

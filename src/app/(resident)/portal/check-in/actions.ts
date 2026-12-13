@@ -6,6 +6,8 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getResidentUnitId } from "@/lib/occupancy";
 import { CONDITION_BUCKET } from "@/lib/unit-photos";
+import { todayDenver } from "@/lib/dates";
+import { formatDate } from "@/lib/format";
 
 export type CheckInState = { ok: boolean; error?: string; notice?: string };
 
@@ -160,7 +162,20 @@ export async function deleteOwnPhoto(form: FormData): Promise<void> {
   revalidatePath(back);
 }
 
-/** Resident saves their forwarding address + planned move-out date. */
+/**
+ * Resident saves their forwarding address + planned move-out date.
+ *
+ * A change here used to be completely silent — it wrote the row and told
+ * nobody. That is the one field the deposit check gets addressed from, so a
+ * resident correcting it a week before the cheque was cut had no way of knowing
+ * whether anyone had seen it, and the owners were holding a notice email with
+ * the old address on it.
+ *
+ * Now a genuine change leaves a line in the home's history and, when a
+ * departure is actually in motion, tells the owners. Guarded both ways: an
+ * unchanged address is not announced, and neither is one entered by a resident
+ * with no notice and no move-out date on file.
+ */
 export async function saveForwarding(
   _prev: CheckInState,
   form: FormData
@@ -176,12 +191,77 @@ export async function saveForwarding(
   if (!unitId) return { ok: false, error: "No home is on file for your account yet." };
 
   const admin = createAdminClient() as unknown as SupabaseClient;
+
+  const { data: before } = await admin
+    .from("unit_occupancy")
+    .select(
+      "occupant_profile_id, tenant_name, forwarding_address, notice_move_out_on, move_out_date"
+    )
+    .eq("unit_id", unitId)
+    .maybeSingle<{
+      occupant_profile_id: string | null;
+      tenant_name: string | null;
+      forwarding_address: string | null;
+      notice_move_out_on: string | null;
+      move_out_date: string | null;
+    }>();
+
   const { error } = await admin
     .from("unit_occupancy")
     .update({ forwarding_address: forwarding, move_out_date: moveOut })
     .eq("unit_id", unitId);
 
   if (error) return { ok: false, error: "Could not save. Please try again." };
+
+  const changed = (before?.forwarding_address ?? null) !== forwarding;
+  const leaving = before?.notice_move_out_on ?? moveOut ?? before?.move_out_date ?? null;
+
+  if (changed && forwarding) {
+    await admin.from("unit_log_entries").insert({
+      unit_id: unitId,
+      resident_id: before?.occupant_profile_id ?? user.id,
+      kind: "tenancy",
+      body: `Forwarding address ${
+        before?.forwarding_address ? "changed" : "given"
+      } by the resident in the portal: ${forwarding}`,
+      performed_on: todayDenver(),
+      author_id: user.id,
+    });
+
+    // Only worth the owners' attention once someone is actually leaving.
+    if (leaving) {
+      try {
+        const { sendNotification, notificationHtml } = await import("@/lib/email");
+        const { getOwnerOnlyRecipients, sendToEachOwner } = await import("@/lib/owners");
+        const message = {
+          subject: `Forwarding address ${
+            before?.forwarding_address ? "changed" : "given"
+          } — ${before?.tenant_name ?? "a resident"}`,
+          html: notificationHtml("Where the deposit should go", [
+            ["Resident", before?.tenant_name ?? "—"],
+            ["Leaving", formatDate(leaving)],
+            ["New address", forwarding.replace(/\r?\n/g, ", ")],
+            ...(before?.forwarding_address
+              ? ([["Was", before.forwarding_address.replace(/\r?\n/g, ", ")]] as [
+                  string,
+                  string,
+                ][])
+              : []),
+            ["Note", "They entered this themselves in the portal."],
+          ]),
+          meta: { kind: "forwarding_address", refType: "unit", refId: unitId } as never,
+        };
+        const recipients = await getOwnerOnlyRecipients();
+        if (recipients.length === 0) await sendNotification(message);
+        else await sendToEachOwner(recipients, message);
+      } catch {
+        /* the address is saved; the email is best-effort */
+      }
+    }
+  }
+
   revalidatePath("/portal/move-out");
+  revalidatePath("/portal/notice");
+  revalidatePath(`/admin/units/${unitId}`);
   return { ok: true, notice: "Saved. Thank you." };
 }

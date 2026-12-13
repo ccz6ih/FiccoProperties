@@ -86,6 +86,31 @@ export function denverInputToDate(local: string): Date | null {
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
+/**
+ * How long someone was here, in the words you'd say out loud — "12 years",
+ * "8 months". Both dates are YYYY-MM-DD; an unparseable one gives "".
+ *
+ * Counts whole calendar months rather than dividing elapsed days, so a tenancy
+ * that ran the 4th to the 4th reads as a round number of years.
+ */
+export function tenureBetween(from: string, to: string): string {
+  const parse = (iso: string) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+    return m ? { y: Number(m[1]), m: Number(m[2]), d: Number(m[3]) } : null;
+  };
+  const a = parse(from);
+  const b = parse(to);
+  if (!a || !b) return "";
+
+  let months = (b.y - a.y) * 12 + (b.m - a.m);
+  if (b.d < a.d) months -= 1;
+  if (months < 0) months = 0;
+
+  const years = Math.floor(months / 12);
+  if (years >= 1) return `${years} year${years === 1 ? "" : "s"}`;
+  return `${months} month${months === 1 ? "" : "s"}`;
+}
+
 /** Whole days from `from` to `to` (both YYYY-MM-DD). Negative = `to` is past. */
 export function daysBetweenIso(from: string, to: string): number {
   const parse = (iso: string) => {
