@@ -27,6 +27,7 @@ export const DOC_CATEGORY_LABEL: Record<string, string> = {
   esa: "ESA letter",
   insurance: "Insurance",
   notice: "Notice",
+  communication: "Texts & messages",
   other: "Other",
 };
 
@@ -58,15 +59,19 @@ export function LeaseDocuments({
                 href={d.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex min-w-0 items-center gap-2 text-sm font-medium text-pine hover:underline"
+                className="flex min-w-0 items-start gap-2 text-sm font-medium text-pine hover:underline"
               >
-                <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.8">
+                <svg viewBox="0 0 24 24" className="mt-0.5 h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.8">
                   <path d="M6 2h8l4 4v16H6z" strokeLinejoin="round" />
                   <path d="M14 2v4h4" strokeLinejoin="round" />
                 </svg>
-                <span className="truncate">{d.label || DOC_CATEGORY_LABEL[d.category] || "Document"}</span>
-                <span className="shrink-0 text-xs font-normal text-ink-faint">
-                  · {formatDate(d.created)}
+                {/* Wraps rather than truncates: a label like "Texts with … — Dec 4:
+                    reply: will pay on the 15th" is the point of the row. */}
+                <span className="min-w-0 break-words">
+                  {d.label || DOC_CATEGORY_LABEL[d.category] || "Document"}
+                  <span className="whitespace-nowrap text-xs font-normal text-ink-faint">
+                    {" "}· {formatDate(d.created)}
+                  </span>
                 </span>
               </a>
               <div className="flex shrink-0 items-center gap-2">

@@ -17,6 +17,7 @@ const DOC_CATEGORY_LABEL: Record<string, string> = {
   esa: "ESA letter",
   insurance: "Insurance",
   notice: "Notice",
+  communication: "Messages",
   other: "Document",
 };
 

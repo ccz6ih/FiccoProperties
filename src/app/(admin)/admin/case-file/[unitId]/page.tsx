@@ -9,6 +9,7 @@ import { getLateHistory } from "@/lib/late-history";
 import { requireProfile, isStaff } from "@/lib/auth";
 import { NOTICE_LABELS, type NoticeType } from "@/lib/notice-template";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 
 export const metadata: Metadata = { title: "Tenant case file" };
 export const dynamic = "force-dynamic";
@@ -113,10 +114,32 @@ export default async function CaseFile({
       db.from("leases").select("rent_cents, deposit_cents, start_date, end_date, status, signed_at").eq("unit_id", unitId).eq("status", "active").maybeSingle<LeaseRow>(),
       db.from("charges").select("id, amount_cents, description, due_date, status, period").eq("unit_id", unitId).neq("status", "void").order("due_date", { ascending: true }).returns<ChargeRow[]>(),
       db.from("notices").select("type, title, status, served_at, served_method, cure_by, created_at").eq("unit_id", unitId).order("created_at", { ascending: true }).returns<NoticeRow[]>(),
-      db.from("lease_documents").select("id").eq("unit_id", unitId).returns<{ id: string }[]>(),
+      db
+        .from("lease_documents")
+        .select("id, label, path, category, created_at")
+        .eq("unit_id", unitId)
+        .order("created_at", { ascending: true })
+        .returns<{ id: string; label: string | null; path: string; category: string; created_at: string }[]>(),
       getLateHistory(db, unitId),
     ]);
-  const leaseDocCount = docRows?.length ?? 0;
+  // Only scanned leases count as "signed lease" — insurance, ESA letters and
+  // texts used to be counted here too.
+  const leaseDocCount = (docRows ?? []).filter((d) => d.category === "lease").length;
+
+  // Texts and messages with the household, printed in full: a court wants to
+  // see the conversation, not hear that one happened.
+  const commDocs = (docRows ?? []).filter((d) => d.category === "communication");
+  const commUrls = new Map<string, string>();
+  if (commDocs.length > 0) {
+    const admin = createAdminClient();
+    const signed = await Promise.all(
+      commDocs.map((d) => admin.storage.from("lease-docs").createSignedUrl(d.path, 3600))
+    );
+    commDocs.forEach((d, i) => {
+      const url = signed[i].data?.signedUrl;
+      if (url) commUrls.set(d.id, url);
+    });
+  }
 
   if (!unit) redirect("/admin/delinquency");
 
@@ -505,6 +528,37 @@ export default async function CaseFile({
             <p className="mb-6 text-sm text-ink-faint">No charges on record.</p>
           )}
 
+          {commDocs.length > 0 && (
+            <section className="mb-6 print:break-before-page">
+              <h2 className="mb-1 font-display text-base font-semibold text-ink">Texts &amp; messages with the household</h2>
+              <p className="mb-3 text-xs text-ink-faint">Screenshots kept on file, oldest first.</p>
+              <div className="space-y-4">
+                {commDocs.map((d) => {
+                  const url = commUrls.get(d.id);
+                  const isImage = /\.(png|jpe?g|webp|gif)$/i.test(d.path);
+                  return (
+                    <figure key={d.id} className="break-inside-avoid rounded-xl border border-clay p-3">
+                      <figcaption className="mb-2 text-sm">
+                        <span className="font-medium text-ink">{d.label || "Messages"}</span>
+                        <span className="text-ink-faint"> · added {formatDate(d.created_at)}</span>
+                      </figcaption>
+                      {url && isImage ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={url} alt={d.label || "Text messages"} className="max-h-[7in] w-auto max-w-full rounded-lg border border-clay" />
+                      ) : url ? (
+                        <a href={url} target="_blank" rel="noopener noreferrer" className="text-sm font-medium text-pine underline">
+                          Open the file
+                        </a>
+                      ) : (
+                        <span className="text-sm text-ink-faint">File unavailable</span>
+                      )}
+                    </figure>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
           {/* Documents on hand */}
           <div className="mb-6 break-inside-avoid rounded-xl border border-clay bg-sand/40 px-5 py-4">
             <h3 className="mb-2 font-display text-sm font-semibold text-ink">
@@ -514,6 +568,7 @@ export default async function CaseFile({
               <li>• Rent ledger &amp; payment history — <span className="font-medium text-ink">included above</span></li>
               <li>• Signed lease — <span className="font-medium text-ink">{leaseDocCount > 0 ? `${leaseDocCount} scanned on file` : lease ? "e-lease on file" : "not on file"}</span></li>
               <li>• Notices served — <span className="font-medium text-ink">{servedNotices.length} on record</span></li>
+              <li>• Texts &amp; messages with the household — <span className="font-medium text-ink">{commDocs.length > 0 ? `${commDocs.length} included above` : "none on file"}</span></li>
               <li>• Demands for Compliance served (JDF 99A) — <span className="font-medium text-ink">{servedDemands.length}</span>{paidLateCount > 0 ? `, ${paidLateCount} payment(s) paid 10+ days late` : ""}</li>
               {lastServed && (
                 <li>• Most recent notice served — <span className="font-medium text-ink">{NOTICE_LABELS[lastServed.type as NoticeType] ?? lastServed.type} on {formatDate(lastServed.served_at)} ({methodLabel(lastServed.served_method)})</span></li>
