@@ -35,6 +35,7 @@ export default async function AdminLayout({
     { href: "/admin/delinquency", label: "Delinquency", icon: navIcons.alert },
     { href: "/admin/repayment-plans", label: "Repayment plans", icon: navIcons.doc },
     { href: "/admin/notices", label: "Notices", icon: navIcons.notice },
+    { href: "/admin/agreements", label: "Agreements", icon: navIcons.doc },
     { href: "/admin/incidents", label: "Incidents", icon: navIcons.alert },
     { href: "/admin/messages", label: "Messages", icon: navIcons.chat },
     { href: "/admin/email-log", label: "Email log", icon: navIcons.notice },

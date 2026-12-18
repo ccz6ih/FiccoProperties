@@ -478,6 +478,17 @@ export default async function UnitDetail({
       .returns<TemplateRow[]>(),
   ]);
 
+  // Written agreements still waiting on a deadline — shown with the tenant so a
+  // promise made at the door isn't only findable from the Agreements list.
+  const { data: openAgreements } = await db
+    .from("agreements")
+    .select("id, title, deadline")
+    .eq("unit_id", id)
+    .is("outcome", null)
+    .is("cancelled_at", null)
+    .order("deadline", { ascending: true })
+    .returns<{ id: string; title: string; deadline: string | null }[]>();
+
   const requestList = requests ?? [];
   const turnList = turns ?? [];
   const templateList = templates ?? [];
@@ -625,6 +636,27 @@ export default async function UnitDetail({
               Every repair and task here
             </Link>{" "}
             — maintenance and office work for this home in one list, searchable by date.
+          </p>
+
+          {(openAgreements ?? []).map((ag) => (
+            <p key={ag.id} className="mt-1.5 rounded-lg bg-gold/10 px-3 py-2 text-sm text-ink">
+              <Link
+                href={`/admin/agreements/${ag.id}`}
+                className="font-medium text-pine hover:text-pine-dark"
+              >
+                {ag.title}
+              </Link>
+              {ag.deadline ? ` — check on ${formatDate(ag.deadline)}` : ""}
+            </p>
+          ))}
+          <p className="mt-1.5 text-sm text-ink-faint">
+            <Link
+              href={`/admin/agreements/new?unit=${unit.id}`}
+              className="font-medium text-pine hover:text-pine-dark"
+            >
+              Put a promise in writing
+            </Link>{" "}
+            — e.g. plates on by a date: sign it here, print their copy, and get a task for the day.
           </p>
 
           <div className="mt-3">

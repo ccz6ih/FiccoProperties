@@ -393,6 +393,52 @@ export async function getFollowUps(db: SupabaseClient): Promise<FollowUp[]> {
     /* ignore */
   }
 
+  // 6. Written agreements: a deadline both sides signed. Comes up a few days
+  //    ahead, and stays up after the day until someone records what happened.
+  try {
+    const { data: agreements } = await db
+      .from("agreements")
+      .select("id, title, deadline, landlord_signed_at, given_on, units:unit_id(label, properties(name))")
+      .is("outcome", null)
+      .is("cancelled_at", null)
+      .not("deadline", "is", null)
+      .returns<
+        {
+          id: string;
+          title: string;
+          deadline: string;
+          landlord_signed_at: string | null;
+          given_on: string | null;
+          units: { label: string; properties: { name: string | null } | null } | null;
+        }[]
+      >();
+
+    for (const a of agreements ?? []) {
+      const left = daysBetween(now, a.deadline);
+      const notOut = !a.landlord_signed_at || !a.given_on;
+      if (left > 3 && !notOut) continue;
+      out.push({
+        id: `agreement-${a.id}`,
+        kind: "Agreement",
+        urgency: left < 0 ? "overdue" : left <= 1 || notOut ? "soon" : "watch",
+        title: `${homeLabel(a.units)} — ${a.title}`,
+        detail:
+          left < 0
+            ? `The deadline was ${a.deadline}. Go and look, then record what you found.`
+            : notOut
+              ? `${!a.landlord_signed_at ? "Not signed yet" : "Signed, but their copy hasn't been given to them"}. Deadline ${a.deadline}.`
+              : left === 0
+                ? "The deadline is today. Check at the end of the day."
+                : `Deadline ${a.deadline}.`,
+        action: left < 0 ? "Record what happened" : notOut ? "Sign it and give them a copy" : "Check on the day",
+        href: `/admin/agreements/${a.id}`,
+        onDate: a.deadline,
+      });
+    }
+  } catch {
+    /* ignore */
+  }
+
   const rank: Record<Urgency, number> = { overdue: 0, soon: 1, watch: 2 };
   return out.sort(
     (a, b) => rank[a.urgency] - rank[b.urgency] || (a.onDate ?? "").localeCompare(b.onDate ?? "")
