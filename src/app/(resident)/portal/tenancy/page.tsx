@@ -58,6 +58,7 @@ const tools = [
   { href: "/portal/move-out", label: "Move-out", hint: "Photos & deposit" },
   { href: "/portal/payments", label: "Pay rent", hint: "Charges & history" },
   { href: "/statement", label: "Rent statement", hint: "Printable ledger" },
+  { href: "/portal/residency", label: "Proof of residency", hint: "Letter for DMV, school, benefits" },
   { href: "/portal/year", label: "Year in review", hint: "Your tenancy recap" },
   { href: "/portal/lease", label: "Your lease", hint: "Terms & documents" },
   { href: "/portal/renewal", label: "Lease renewal", hint: "Offers & responses" },
