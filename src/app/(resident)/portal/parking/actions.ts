@@ -7,7 +7,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { requireProfile } from "@/lib/auth";
 import { getResidentUnitId } from "@/lib/occupancy";
 import { sendNotification, notificationHtml } from "@/lib/email";
-import { VEHICLES_PER_HOME, describeVehicle, toVehicle } from "@/lib/parking";
+import { VEHICLES_PER_HOME, describeVehicle, splitByPlate, toVehicle } from "@/lib/parking";
+import { removeVehicleAndLog } from "@/lib/vehicle-removal";
 
 export type ParkingState = { ok: boolean; error?: string; notice?: string };
 
@@ -44,11 +45,15 @@ async function tellTheOffice(unitId: string, residentName: string | null): Promi
     const all = (rows ?? []).map(toVehicle);
     const latest = all[all.length - 1];
     const home = [unit?.properties?.name, unit?.label].filter(Boolean).join(" — ") || "a home";
-    const over = all.length > VEHICLES_PER_HOME;
+    // Plateless rows are usually the office's own note about this very car,
+    // made before it had tags. Counting them would announce a limit breach to
+    // a household that has just complied. See splitByPlate.
+    const { identified, unidentified } = splitByPlate(all);
+    const over = identified.length > VEHICLES_PER_HOME;
 
     await sendNotification({
       subject: `${over ? "⚠️ " : ""}Vehicle registered — ${home}${
-        over ? ` (now ${all.length}, over the limit)` : ""
+        over ? ` (now ${identified.length}, over the limit)` : ""
       }`,
       html: notificationHtml("A resident registered a vehicle", [
         ["Home", home],
@@ -58,10 +63,20 @@ async function tellTheOffice(unitId: string, residentName: string | null): Promi
         ["Notes", latest?.notes ?? "—"],
         [
           "This home now has",
-          `${all.length} vehicle${all.length === 1 ? "" : "s"}${
+          `${identified.length} vehicle${identified.length === 1 ? "" : "s"} with a plate on file${
             over ? ` — over the limit of ${VEHICLES_PER_HOME}` : ""
           }`,
         ],
+        ...(unidentified.length > 0
+          ? ([
+              [
+                "Also on record, no plate",
+                `${unidentified.map(describeVehicle).join("; ")} — if that is the vehicle just ` +
+                  `registered, remove the plateless row on the parking board so this home is ` +
+                  `not counted twice. Not counted against the limit until then.`,
+              ],
+            ] as [string, string][])
+          : []),
         ["Parking board", `${APP_URL}/admin/parking`],
       ]),
       meta: { kind: "parking", refType: "unit", refId: unitId },
@@ -145,14 +160,18 @@ export async function registerVehicle(
 
 /** Take a vehicle off the home's record — sold, traded, or entered twice. */
 export async function removeVehicle(form: FormData): Promise<void> {
-  await requireProfile("/portal/parking");
+  const { user, profile } = await requireProfile("/portal/parking");
   const id = (form.get("id") as string)?.trim();
   if (!id) return;
 
   const supabase = await createClient();
   const db = supabase as unknown as SupabaseClient;
   // RLS limits this to the household's own home.
-  await db.from("vehicles").delete().eq("id", id);
+  await removeVehicleAndLog(db, id, {
+    id: user.id,
+    name: profile?.full_name ?? null,
+    office: false,
+  });
 
   revalidatePath("/portal/parking");
   revalidatePath("/account");

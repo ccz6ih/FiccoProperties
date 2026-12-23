@@ -9,6 +9,7 @@ import { sendNotification } from "@/lib/email";
 import { getUnitRecipients } from "@/lib/unit-recipients";
 import { PARKING_DEADLINE, PARKING_EFFECTIVE } from "@/lib/parking-announcement";
 import { VEHICLES_PER_HOME } from "@/lib/parking";
+import { removeVehicleAndLog } from "@/lib/vehicle-removal";
 import { formatDate } from "@/lib/format";
 
 export type OfficeParkingState = { ok: boolean; error?: string; notice?: string };
@@ -78,14 +79,18 @@ export async function addVehicleForUnit(
 
 /** Remove a vehicle from a home's record. */
 export async function removeVehicleForUnit(form: FormData): Promise<void> {
-  const { profile } = await requireProfile("/admin/parking");
+  const { user, profile } = await requireProfile("/admin/parking");
   if (!isStaff(profile)) return;
   const id = (form.get("id") as string)?.trim();
   if (!id) return;
 
   const supabase = await createClient();
   const db = supabase as unknown as SupabaseClient;
-  await db.from("vehicles").delete().eq("id", id);
+  await removeVehicleAndLog(db, id, {
+    id: user.id,
+    name: profile?.full_name ?? null,
+    office: true,
+  });
 
   revalidatePath("/admin/parking");
   revalidatePath("/portal/parking");

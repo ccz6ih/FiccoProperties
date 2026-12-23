@@ -1,9 +1,11 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getResidentUnitId } from "@/lib/occupancy";
+import { removeVehicleAndLog } from "@/lib/vehicle-removal";
 
 export type AccountState = { ok: boolean; error?: string };
 
@@ -158,8 +160,23 @@ export async function deleteVehicle(form: FormData): Promise<void> {
   if (!id) return;
 
   const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return;
+
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("full_name")
+    .eq("id", user.id)
+    .maybeSingle<{ full_name: string | null }>();
+
   // RLS restricts deletes to the owner.
-  await supabase.from("vehicles").delete().eq("id", id);
+  await removeVehicleAndLog(supabase as unknown as SupabaseClient, id, {
+    id: user.id,
+    name: profile?.full_name ?? null,
+    office: false,
+  });
 
   revalidatePath("/account");
   revalidatePath("/portal/parking");

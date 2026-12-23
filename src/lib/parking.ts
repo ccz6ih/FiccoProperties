@@ -68,6 +68,37 @@ export function describeVehicle(v: Vehicle): string {
   return [head, v.color, plate].filter(Boolean).join(" · ") || "Vehicle";
 }
 
+/**
+ * Split a home's vehicles into the ones we can identify and the ones we can't.
+ *
+ * A row with no plate is not a vehicle we have confirmed; it is a vehicle
+ * somebody wrote down. The office enters those at the door during a census,
+ * and alongside a written plates agreement, and they sit on the home's record
+ * until the plate turns up. When it does, the resident registers the car
+ * properly from the portal — and nothing joins the two rows, so for a while
+ * the same vehicle is on the home twice.
+ *
+ * Counting both against the limit is what turns a household that has just done
+ * exactly what was asked of it into an over-limit alert. So the limit counts
+ * the vehicles we can identify, and the rest are reported alongside for a
+ * person to settle, because only a person can say whether the plateless
+ * "Volkswagen truck" and the plated Volkswagen pickup are one truck.
+ */
+export function splitByPlate(vehicles: Vehicle[]): {
+  identified: Vehicle[];
+  unidentified: Vehicle[];
+} {
+  const identified: Vehicle[] = [];
+  const unidentified: Vehicle[] = [];
+  for (const v of vehicles) (v.plate?.trim() ? identified : unidentified).push(v);
+  return { identified, unidentified };
+}
+
+/** Over the posted standard, counting only vehicles we can identify. */
+export function isOverLimit(vehicles: Vehicle[]): boolean {
+  return splitByPlate(vehicles).identified.length > VEHICLES_PER_HOME;
+}
+
 /** The columns every vehicle read needs, so the four callers can't drift. */
 export const VEHICLE_FIELDS =
   "id, make, model, color, year, plate, state, plate_expires, notes";

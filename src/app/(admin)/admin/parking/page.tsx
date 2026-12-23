@@ -17,6 +17,8 @@ import {
   describeVehicle,
   plateStatus,
   PLATE_LABEL,
+  isOverLimit,
+  splitByPlate,
   toVehicle,
   type Vehicle,
 } from "@/lib/parking";
@@ -129,7 +131,7 @@ export default async function ParkingRollUp({
 
   const occupied = rows.filter((r) => r.occupied);
   const registered = occupied.filter((r) => r.vehicles.length > 0);
-  const over = occupied.filter((r) => r.vehicles.length > VEHICLES_PER_HOME);
+  const over = occupied.filter((r) => isOverLimit(r.vehicles));
   const unreachable = occupied.filter((r) => !r.reachable);
   const totalVehicles = occupied.reduce((s, r) => s + r.vehicles.length, 0);
   // The tow/enforce worklist: a plate that is missing or out of date. An
@@ -259,7 +261,8 @@ export default async function ParkingRollUp({
           <tbody className="divide-y divide-clay">
             {rows.map((r) => {
               const count = r.vehicles.length;
-              const isOver = count > VEHICLES_PER_HOME;
+              const { identified, unidentified } = splitByPlate(r.vehicles);
+              const isOver = identified.length > VEHICLES_PER_HOME;
               return (
                 <tr key={r.unit.id} className={isOver ? "bg-terracotta-soft/40" : undefined}>
                   <td className="px-5 py-3 align-top">
@@ -323,7 +326,15 @@ export default async function ParkingRollUp({
                     )}
                     {isOver && (
                       <p className="mt-1 text-xs font-semibold text-terracotta-dark">
-                        {count} vehicles — over the limit of {VEHICLES_PER_HOME}
+                        {identified.length} vehicles with plates — over the limit of{" "}
+                        {VEHICLES_PER_HOME}
+                      </p>
+                    )}
+                    {identified.length > 0 && unidentified.length > 0 && (
+                      <p className="mt-1 text-xs text-ink-soft">
+                        {unidentified.length === 1 ? "The plateless row above may be" : "The plateless rows above may be"}{" "}
+                        the same vehicle registered with a plate. Remove it if so — it is not
+                        counted against the limit.
                       </p>
                     )}
                     {r.occupied && (
