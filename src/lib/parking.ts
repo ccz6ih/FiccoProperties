@@ -61,10 +61,17 @@ export const PLATE_LABEL: Record<PlateStatus, string> = {
   ok: "",
 };
 
-/** "2019 Honda Civic · Silver · CO ABC-123" */
+/**
+ * "2019 Honda Civic · Silver · CO ABC-123"
+ *
+ * The state only appears with a plate. On its own it says nothing, and worse,
+ * anything printed after it gets read as the plate — a vehicle with no plate
+ * came out as "Jeep Wrangler · Red · CO No plate on file", which looks like a
+ * registration rather than the absence of one.
+ */
 export function describeVehicle(v: Vehicle): string {
   const head = [v.year, v.make, v.model].filter(Boolean).join(" ");
-  const plate = [v.state, v.plate].filter(Boolean).join(" ");
+  const plate = v.plate?.trim() ? [v.state, v.plate].filter(Boolean).join(" ") : null;
   return [head, v.color, plate].filter(Boolean).join(" · ") || "Vehicle";
 }
 

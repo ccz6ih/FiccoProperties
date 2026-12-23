@@ -1,11 +1,18 @@
 /**
- * The two emails a household gets about a written agreement: "please read and
- * sign", and "here's your signed copy". Plain words, one button, the same
- * pine card as every other resident email.
+ * The emails a household gets about a written agreement: "please read and
+ * sign", "here's your signed copy", and — when they did the thing — "that's
+ * all sorted". Plain words, one button, the same pine card as every other
+ * resident email.
  */
 import { esc } from "@/lib/email";
 import { RENT_DROPBOX } from "@/lib/rent-dropbox";
-import { longDate, vehicleSummary, type AgreementKind, type VehicleDetails } from "@/lib/agreements";
+import {
+  longDate,
+  vehicleSummary,
+  type AgreementKind,
+  type Outcome,
+  type VehicleDetails,
+} from "@/lib/agreements";
 
 const PINE = "#2f5d50", INK = "#2c2622", FAINT = "#9b9286", LINE = "#e6dcc8";
 
@@ -51,6 +58,84 @@ export function signRequestEmail(opts: {
      ${p(`<span style="font-size:13px;color:${FAINT}">Everyone on the lease can sign from this same link.${isPlates ? " If the vehicle's registered owner doesn't live with you, they can sign there too." : ""} The link is just for your household, so please don't share it.</span>`)}`
   );
   return { subject, html };
+}
+
+/**
+ * Which outcomes are worth writing to the household about.
+ *
+ * Only the good ones. A household that did what was asked by the deadline
+ * previously heard nothing at all — the outcome went into the office's own
+ * records and the resident's last word on the matter was the agreement
+ * itself, which for a plates agreement ends with the date their vehicle could
+ * be towed. Three hours' compliance and then silence, with that date coming.
+ *
+ * "Not done" deliberately sends nothing. What should follow a missed deadline
+ * is a notice — dated, served, and answering to a statute — not a courtesy
+ * email that looks like one, arrives without any of that, and muddies what was
+ * actually served when it matters. Silence there is not an oversight.
+ */
+export function outcomeIsWorthEmailing(outcome: Outcome): boolean {
+  return outcome === "complied" || outcome === "removed";
+}
+
+export function agreementOutcomeEmail(opts: {
+  kind: AgreementKind;
+  outcome: Outcome;
+  home: string;
+  vehicle: VehicleDetails;
+  /** The plate now on the record, where the office captured one. */
+  plate: string | null;
+  /** Their copy, where there is a link to it. */
+  url: string | null;
+}): { subject: string; html: string } {
+  const plates = opts.kind === "vehicle_plates";
+  const car = esc(vehicleSummary(opts.vehicle));
+  const gone = opts.outcome === "removed";
+
+  const subject = plates
+    ? gone
+      ? "That's closed — thank you"
+      : "Your plates are on the record — nothing further needed"
+    : "That's all sorted — nothing further needed";
+
+  // The thank-you says what they did; the paragraph after it says what that
+  // means. Keep "closed" in one of them, not both.
+  const opening = plates
+    ? gone
+      ? `Thank you — the ${car} has gone from the property.`
+      : `Thank you for getting the plates on the ${car}. We have it on your record.`
+    : `Thank you — you've done what the written agreement asked.`;
+
+  const parts = [
+    `<div style="font-family:Georgia,serif;font-size:21px;color:${INK};margin-bottom:12px">${
+      gone || !plates ? "That's all sorted" : "Your plates are on the record"
+    }</div>`,
+    p("Hello,"),
+    p(opening),
+  ];
+
+  if (plates && !gone && opts.plate) {
+    parts.push(
+      `<p style="margin:0 0 14px;padding:12px 16px;background:#f3efe6;border-radius:8px;font-size:15px;color:${INK}"><strong>${car}</strong> &middot; ${esc(
+        opts.plate
+      )}</p>`
+    );
+  }
+
+  parts.push(
+    p(
+      `That closes the written agreement${
+        opts.home ? ` for <strong>${esc(opts.home)}</strong>` : ""
+      }. Nothing further is needed from you.` +
+        (plates && !gone
+          ? ` The part about removing or towing the vehicle no longer applies.`
+          : "")
+    )
+  );
+
+  if (opts.url) parts.push(button(opts.url, "See the agreement →"));
+
+  return { subject, html: shell(gone ? "Closed" : "All sorted", parts.join("\n")) };
 }
 
 export function signedCopyEmail(opts: {

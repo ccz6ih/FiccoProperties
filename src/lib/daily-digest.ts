@@ -2,13 +2,23 @@
  * Weekly owner digest — Monday mornings, covering the whole prior week:
  * money in, what happened, what got DONE (completed maintenance, finished
  * tasks), what the office put in motion (tasks, notices, offers, bills),
- * notes from the field, what needs attention — and a closing quote.
+ * notes from the field, what needs attention, every vehicle on file — and a
+ * closing quote.
  * Urgent events (emergencies, incidents) still email owners instantly.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { formatCents } from "@/lib/format";
 import { esc } from "@/lib/email";
+import { PARKING_PROPERTY_ID } from "@/lib/parking-announcement";
+import {
+  PLATE_LABEL,
+  VEHICLE_FIELDS,
+  describeVehicle,
+  plateStatus,
+  toVehicle,
+  type Vehicle,
+} from "@/lib/parking";
 
 const PINE = "#2f5d50";
 const INK = "#2c2622";
@@ -386,6 +396,104 @@ export async function buildDailyDigest(
   // count with nowhere to go, and the residents list had no view that showed it.
   if ((unmatched ?? []).length > 0) attentionItems.push(li(`👤 ${(unmatched ?? []).length} new signup${(unmatched ?? []).length === 1 ? "" : "s"} waiting to be matched to a unit — <a href="${APP}/admin/residents?show=signup-claim" style="color:${PINE};font-weight:600">confirm their home</a>`));
 
+  // ---- vehicles on file ----
+  // The whole roster, not a count. The point of the parking census is being
+  // able to show the rule was applied to everybody, and that is a list — about
+  // forty cars across four communities, which prints fine. Homes we have heard
+  // nothing from are the ones worth reading, so each community says how many
+  // of its occupied homes have answered.
+  const [{ data: fleet }, { data: fleetUnits }] = await Promise.all([
+    db
+      .from("vehicles")
+      .select(`unit_id, ${VEHICLE_FIELDS}`)
+      .not("unit_id", "is", null)
+      .returns<(Parameters<typeof toVehicle>[0] & { unit_id: string })[]>(),
+    db
+      .from("units")
+      .select("id, label, status, property_id, properties(name)")
+      .returns<{
+        id: string;
+        label: string;
+        status: string;
+        property_id: string | null;
+        properties: { name: string | null } | null;
+      }[]>(),
+  ]);
+
+  type FleetHome = { label: string; cars: Vehicle[] };
+  type FleetPlace = { name: string; occupied: number; homes: Map<string, FleetHome> };
+  const fleetUnitById = new Map((fleetUnits ?? []).map((u) => [u.id, u]));
+  const places = new Map<string, FleetPlace>();
+  for (const u of fleetUnits ?? []) {
+    const key = u.property_id ?? "other";
+    const place = places.get(key) ?? {
+      name: u.properties?.name ?? "Other",
+      occupied: 0,
+      homes: new Map<string, FleetHome>(),
+    };
+    if (u.status === "occupied") place.occupied += 1;
+    places.set(key, place);
+  }
+  for (const v of fleet ?? []) {
+    const u = fleetUnitById.get(v.unit_id);
+    const place = u ? places.get(u.property_id ?? "other") : null;
+    if (!u || !place) continue;
+    const home = place.homes.get(u.id) ?? { label: u.label, cars: [] };
+    home.cars.push(toVehicle(v));
+    place.homes.set(u.id, home);
+  }
+
+  const fleetItems: string[] = [];
+  let fleetCars = 0;
+  let fleetHomes = 0;
+  let fleetFlagged = 0;
+  for (const [propertyId, place] of [...places.entries()].sort((a, b) =>
+    a[1].name.localeCompare(b[1].name)
+  )) {
+    const homes = [...place.homes.values()].sort((a, b) =>
+      a.label.localeCompare(b.label, undefined, { numeric: true })
+    );
+    const cars = homes.reduce((s, h) => s + h.cars.length, 0);
+    fleetCars += cars;
+    fleetHomes += homes.length;
+
+    if (cars === 0) {
+      fleetItems.push(
+        li(
+          `<strong>${esc(place.name)}</strong> <span style="color:${FAINT}">— nothing on file yet${
+            propertyId === PARKING_PROPERTY_ID ? "" : "; the parking standard hasn't been rolled out here"
+          }</span>`
+        )
+      );
+      continue;
+    }
+
+    fleetItems.push(
+      li(
+        `<strong>${esc(place.name)}</strong> <span style="color:${FAINT}">— ${cars} vehicle${
+          cars === 1 ? "" : "s"
+        } from ${homes.length} of ${place.occupied} occupied home${place.occupied === 1 ? "" : "s"}</span>`
+      )
+    );
+
+    for (const home of homes) {
+      const lines = home.cars.map((c) => {
+        const ps = plateStatus(c, todayIso);
+        const flag =
+          ps === "none" || ps === "expired"
+            ? ` <span style="color:${TERRA};font-weight:600">— ${PLATE_LABEL[ps]}</span>`
+            : "";
+        if (flag) fleetFlagged += 1;
+        return `<div style="font-size:14px;color:${INK};padding-left:14px">${esc(
+          describeVehicle(c)
+        )}${flag}</div>`;
+      });
+      fleetItems.push(
+        li(`<span style="color:${FAINT};font-size:14px">${esc(home.label)}</span>${lines.join("")}`)
+      );
+    }
+  }
+
   const html = `<div style="background:#f2ece0;margin:0;padding:24px 12px;font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
   <table role="presentation" width="100%" style="border-collapse:collapse"><tr><td align="center">
   <table role="presentation" width="620" style="width:620px;max-width:620px;background:#fff;border:1px solid ${LINE};border-radius:16px;overflow:hidden">
@@ -407,6 +515,14 @@ export async function buildDailyDigest(
       ${section("From the office 🗂", INK, officeItems, "Nothing new put in motion this week.")}
       ${noteItems.length > 0 ? section("Notes from the field", INK, noteItems, "") : ""}
       ${section("Needs attention today", attentionCount > 0 ? TERRA : PINE, attentionItems, "All clear — clocks green, nothing waiting.")}
+      ${section(
+        `Vehicles on file 🚗 (${fleetCars} across ${fleetHomes} home${fleetHomes === 1 ? "" : "s"}${
+          fleetFlagged > 0 ? ` · ${fleetFlagged} with a plate problem` : ""
+        })`,
+        INK,
+        fleetItems,
+        "No vehicles recorded anywhere yet."
+      )}
       <div style="background:${SAND};border-left:3px solid #c9932f;border-top:1px solid ${LINE};border-right:1px solid ${LINE};border-bottom:1px solid ${LINE};border-radius:10px;padding:12px 16px;margin-bottom:14px">
         <div style="font-size:11px;color:${FAINT};text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px">A thought for the day</div>
         <div style="font-family:Georgia,serif;font-size:15px;font-style:italic;color:${INK};line-height:1.55">${esc(quote)}</div>

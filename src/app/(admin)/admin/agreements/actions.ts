@@ -10,7 +10,12 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { requireProfile, isStaff } from "@/lib/auth";
 import { todayDenver } from "@/lib/dates";
 import { sendNotification, ownerReplyTo } from "@/lib/email";
-import { signRequestEmail } from "@/lib/agreement-email";
+import {
+  agreementOutcomeEmail,
+  outcomeIsWorthEmailing,
+  signRequestEmail,
+} from "@/lib/agreement-email";
+import { getUnitRecipients } from "@/lib/unit-recipients";
 import type { EmailActionState } from "@/lib/action-state";
 import {
   LANDLORD_ATTESTATION,
@@ -23,6 +28,7 @@ import {
   vehicleSummary,
   wordingLocked,
   type AgreementKind,
+  type Outcome,
   type VehicleDetails,
 } from "@/lib/agreements";
 
@@ -545,9 +551,73 @@ export async function recordAgreementOutcome(form: FormData) {
     author_id: s.user.id,
   });
 
+  await tellHouseholdTheOutcome({
+    db: s.db,
+    id,
+    unitId: a.unit_id,
+    kind: a.kind,
+    outcome: outcome as Outcome,
+    vehicle: a.vehicle ?? {},
+    plate,
+  });
+
   revalidatePath(`/admin/units/${a.unit_id}`);
   revalidatePath("/admin/tasks");
   done(id);
+}
+
+/**
+ * Tell the household it's over, when it ended well.
+ *
+ * Best-effort in every direction: the outcome is already recorded by the time
+ * this runs, and a household that can't be emailed, or an email that fails,
+ * must not undo that. See outcomeIsWorthEmailing for why "not done" sends
+ * nothing.
+ */
+async function tellHouseholdTheOutcome(args: {
+  db: SupabaseClient;
+  id: string;
+  unitId: string;
+  kind: AgreementKind;
+  outcome: Outcome;
+  vehicle: VehicleDetails;
+  plate: string | null;
+}): Promise<void> {
+  if (!outcomeIsWorthEmailing(args.outcome)) return;
+  try {
+    const recips = await getUnitRecipients(args.unitId);
+    if (!recips.to) return;
+
+    const { data: u } = await args.db
+      .from("units")
+      .select("label, properties(name)")
+      .eq("id", args.unitId)
+      .maybeSingle<{ label: string; properties: { name: string | null } | null }>();
+    const { data: ag } = await args.db
+      .from("agreements")
+      .select("sign_token")
+      .eq("id", args.id)
+      .maybeSingle<{ sign_token: string | null }>();
+
+    const msg = agreementOutcomeEmail({
+      kind: args.kind,
+      outcome: args.outcome,
+      home: `${u?.properties?.name ?? ""} ${u?.label ?? ""}`.trim(),
+      vehicle: args.vehicle,
+      plate: args.plate,
+      url: ag?.sign_token ? signUrl(ag.sign_token) : null,
+    });
+
+    await sendNotification({
+      to: recips.to,
+      subject: msg.subject,
+      html: msg.html,
+      replyTo: ownerReplyTo(),
+      meta: { kind: "agreement_outcome", refType: "agreement", refId: args.id },
+    });
+  } catch {
+    /* the outcome is recorded either way */
+  }
 }
 
 /** Reopen a recorded outcome (entered by mistake). The history line stays. */
